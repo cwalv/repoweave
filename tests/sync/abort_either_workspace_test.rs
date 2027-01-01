@@ -179,7 +179,7 @@ fn run_land_into_park(parked: &Parked) {
         transcript(&out)
     );
     assert!(parked.seat.root.join(".rwv-op").exists());
-    assert!(parked.primary.root.join(".rwv-op-lease").exists());
+    assert!(parked.primary.root.join(common::OP_LEASE).exists());
 }
 
 fn assert_restored(parked: &Parked, pre: &PreOp, out: &Output) {
@@ -198,7 +198,7 @@ fn assert_restored(parked: &Parked, pre: &PreOp, out: &Output) {
         );
     }
     assert!(!parked.seat.root.join(".rwv-op").exists());
-    assert!(!parked.primary.root.join(".rwv-op-lease").exists());
+    assert!(!parked.primary.root.join(common::OP_LEASE).exists());
 }
 
 fn abort_restores_both_workspaces(from: Invoked) {
@@ -384,7 +384,7 @@ fn a_commit_beside_the_stop_is_left_where_it_stands(from: Invoked) {
         assert_eq!(&head(repo), expected, "{}", transcript(&out));
     }
     assert!(!parked.seat.root.join(".rwv-op").exists());
-    assert!(!parked.primary.root.join(".rwv-op-lease").exists());
+    assert!(!parked.primary.root.join(common::OP_LEASE).exists());
 }
 
 #[test]

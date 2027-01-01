@@ -600,7 +600,7 @@ fn a_landing_leaves_a_dropped_checkout_with_an_edit_once_it_completes() {
 
     let out = run(&s1, &["land"]);
     assert_completed_with_the_checkout_left(&out, &s1);
-    assert!(!weave.root.join(".rwv-op-lease").exists());
+    assert!(!weave.root.join(common::OP_LEASE).exists());
     assert!(!names_extra(&s1) && !names_extra(&weave.root));
 }
 
@@ -723,7 +723,7 @@ fn assert_retire_refused_with_the_work_intact(out: &Output, weave: &Weave, s1: &
     );
     assert!(s1.join("projects").join(PROJECT).join("rwv.toml").is_file());
     assert!(!s1.join(".rwv-op").exists());
-    assert!(!weave.root.join(".rwv-op-lease").exists());
+    assert!(!weave.root.join(common::OP_LEASE).exists());
 }
 
 #[test]
@@ -758,7 +758,7 @@ fn a_refused_retire_lands_and_retires_once_the_edits_are_gone() {
     assert!(out.status.success(), "{stderr}");
     assert!(stderr.contains("retired workweave s1"), "{stderr}");
     assert!(!s1.exists(), "the resolved retire must delete the seat");
-    assert!(!weave.root.join(".rwv-op-lease").exists());
+    assert!(!weave.root.join(common::OP_LEASE).exists());
 }
 
 #[test]
@@ -917,7 +917,7 @@ fn a_landing_that_cannot_file_a_savepoint_does_not_start() {
     }
     for workspace in [&s1, &weave.root] {
         assert!(!workspace.join(".rwv-op").exists());
-        assert!(!workspace.join(".rwv-op-lease").exists());
+        assert!(!workspace.join(common::OP_LEASE).exists());
     }
 
     common::git_in(&primary_lib, &["update-ref", "-d", "refs/rwv/pre-op"]);

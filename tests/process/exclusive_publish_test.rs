@@ -231,7 +231,7 @@ fn a_lease_refused_after_its_owner_was_recorded_takes_the_record_back() {
         &ws,
         Some(&other),
         "acquire-op-with-a-lease",
-        &other.join(".rwv-op-lease"),
+        &other.join(common::OP_LEASE),
     );
     assert_refused(&outcome);
     assert_eq!(listing(&ws), ["projects"]);

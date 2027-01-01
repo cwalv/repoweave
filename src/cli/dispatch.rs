@@ -1053,6 +1053,14 @@ fn drives_repositories(command: Option<&Commands>) -> bool {
     }
 }
 
+/// Shut earlier releases out of the weave that a command just made in `dir`.
+fn shut_out_of_the_weave_at(dir: &Path) -> anyhow::Result<()> {
+    if let Some(root) = crate::workspace::enclosing_root(dir) {
+        crate::shut_out::lay(&root)?;
+    }
+    Ok(())
+}
+
 /// Whether clap refused the parse over a `--force` that the verb does not
 /// declare.
 fn rejects_force(err: &clap::Error) -> bool {
@@ -1278,7 +1286,7 @@ pub fn run() -> anyhow::Result<()> {
             .as_deref(),
     )?;
     if let (Some(root), false) = (&enclosing, only_reads) {
-        super::during_op::refuse_where_unmigrated(&spelling, root)?;
+        super::during_op::shut_out_or_refuse(&spelling, root)?;
     }
 
     // Step 3: the root's marker against the index and the worktree relation,
@@ -1407,6 +1415,7 @@ pub fn run() -> anyhow::Result<()> {
                     ..Default::default()
                 },
             )?;
+            shut_out_of_the_weave_at(&target)?;
         }
         Some(Commands::Adopt {
             dirs,
@@ -1432,6 +1441,7 @@ pub fn run() -> anyhow::Result<()> {
                 adopt_project_repo,
                 origin_dir,
             )?;
+            shut_out_of_the_weave_at(origin_dir)?;
         }
         Some(Commands::Integration { action }) => {
             let (project, no_materialize) = match &action {

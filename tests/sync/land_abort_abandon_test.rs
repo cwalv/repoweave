@@ -168,7 +168,7 @@ fn plant_land_owner_record(
         "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"advance-target\", \
-         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(owner),
         tgt = common::json_escaped(target),
         plan = serde_json::to_string(&plan).unwrap(),
@@ -181,7 +181,7 @@ fn plant_lease(workspace: &Path, owner: &Path, op_id: &str) {
         "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{op_id}\", \"owner\": \"{owner}\", \"created_at\": \"2026-06-10T00:00:00Z\"}}",
         owner = common::json_escaped(owner),
     );
-    std::fs::write(workspace.join(".rwv-op-lease"), body).unwrap();
+    std::fs::write(workspace.join(common::OP_LEASE), body).unwrap();
 }
 
 fn plant_savepoint(repo: &Path, restore_id: &str) -> String {
@@ -346,7 +346,7 @@ fn a_target_moved_since_refuses_the_abort_and_leave_target_leaves_both_copies() 
         "owner record must be cleared"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "target lease must be cleared"
     );
 }

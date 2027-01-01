@@ -51,8 +51,8 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
                 super::withheld(Arm::DigestsFormat, &path.reported(), why, line);
             }
         };
-        if let Some(clear) = hold::current(&checkout.workspace) {
-            withheld("an operation holds this workspace", &clear);
+        if let Some((why, clear)) = hold::any(&checkout.workspace) {
+            withheld(&why, &clear);
             continue;
         }
         let manifest = match Manifest::from_path(&checkout.dir.join(Manifest::FILE_NAME)) {

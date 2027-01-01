@@ -894,7 +894,7 @@ fn replay_records_left(sandbox: &Sandbox) -> BTreeSet<(Place, Repo, String)> {
     let mut left = BTreeSet::new();
     for place in sandbox.live_places() {
         let root = sandbox.place_root(&place);
-        if root.join(".rwv-op").exists() || root.join(".rwv-op-lease").exists() {
+        if root.join(".rwv-op").exists() || root.join(crate::common::OP_LEASE).exists() {
             continue;
         }
         for repo in Repo::ALL {

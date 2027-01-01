@@ -20,7 +20,7 @@
 //! `advance-target`, or `retire`. `take_in` is the verb's plan and the
 //! journal of each step's intent, keyed to the record its write leaves.
 //!
-//! ## Thin lease (`.rwv-op-lease`)
+//! ## Thin lease (`.rwv-op-held`)
 //!
 //! Written at every **other workspace the op mutates** (never at the owner).
 //! Immutable once written; a mutex plus a redirect, nothing else.
@@ -82,7 +82,7 @@ use std::str::FromStr;
 pub type Backends = BTreeMap<RepoKey, crate::manifest::VcsType>;
 
 /// The schema every record this release writes carries.
-pub(crate) const OP_RECORD_SCHEMA: u32 = 11;
+pub(crate) const OP_RECORD_SCHEMA: u32 = 12;
 
 /// The schema every lease this release writes carries.
 pub(crate) const OP_LEASE_SCHEMA: u32 = 1;
@@ -91,7 +91,7 @@ pub(crate) const OP_LEASE_SCHEMA: u32 = 1;
 pub(crate) const OP_STATE_FILE: &str = ".rwv-op";
 
 /// Name of the thin-lease file at every other mutated workspace.
-pub(crate) const OP_LEASE_FILE: &str = ".rwv-op-lease";
+pub(crate) const OP_LEASE_FILE: &str = ".rwv-op-held";
 
 // ---------------------------------------------------------------------------
 // OpId — newtype for sync operation identifiers
@@ -1698,7 +1698,7 @@ impl OwnerHeader {
 // LeaseRecord — the thin lease at non-owner mutated workspaces
 // ---------------------------------------------------------------------------
 
-/// The thin lease written to `.rwv-op-lease` at every workspace the op
+/// The thin lease written to `.rwv-op-held` at every workspace the op
 /// mutates other than the owner workspace.
 ///
 /// Immutable once written. Provides mutex semantics and a pointer back
@@ -1786,7 +1786,7 @@ pub struct ResolvedOwner {
 /// Resolve a workspace's op-state to the canonical owner record.
 ///
 /// - If `workspace_dir` holds an owner record (`.rwv-op`), returns it directly.
-/// - If `workspace_dir` holds a thin lease (`.rwv-op-lease`), follows the
+/// - If `workspace_dir` holds a thin lease (`.rwv-op-held`), follows the
 ///   pointer and reads the owner record from the recorded owner workspace.
 /// - Returns `None` if neither file is present.
 /// - Returns an error if a present file cannot be parsed, or if the lease
@@ -1903,17 +1903,10 @@ pub fn read_owner(workspace_dir: &Path) -> anyhow::Result<Option<OwnerRecord>> {
              records would not be put back. The rwv that wrote it resumes or aborts it",
             writer = writer_of(&json),
         ),
-        Err(_) => match verb_unknown_here(&json) {
-            Some(verb) => format!(
-                "it is of a `{verb}`, which is no operation of this release. {writer} wrote it, \
-                 and that rwv finishes it or aborts it",
-                writer = writer_of(&json),
-            ),
-            None => format!(
-                "it names no operation this rwv can read ({whole_error:#}), so nothing can \
-                 resume it or restore from it"
-            ),
-        },
+        Err(_) => format!(
+            "it names no operation this rwv can read ({whole_error:#}), so nothing can \
+             resume it or restore from it"
+        ),
     };
     Err(unreadable_record(&path, &why))
 }
@@ -2011,14 +2004,6 @@ fn doctor_fix_in(workspace: &Path) -> String {
         "rwv -C {} doctor --fix",
         crate::workspace::quoted(workspace)
     )
-}
-
-/// The verb that a record names, where no [`OpVerb`] is it.
-fn verb_unknown_here(json: &str) -> Option<String> {
-    let record: serde_json::Value = serde_json::from_str(json).ok()?;
-    let verb = record.get("verb")?;
-    let is_known = serde_json::from_value::<OpVerb>(verb.clone()).is_ok();
-    verb.as_str().filter(|_| !is_known).map(str::to_owned)
 }
 
 /// The release a record names as its writer, as a message names it.
@@ -2620,10 +2605,21 @@ pub fn clear_owner_of(workspace_dir: &Path, id: &OpId) {
 // Lease I/O
 // ---------------------------------------------------------------------------
 
-/// Read the `.rwv-op-lease` file from `workspace_dir`, returning `None` if absent.
+/// Read the `.rwv-op-held` file from `workspace_dir`, returning `None` if absent.
 ///
 /// Returns an error if the file exists but cannot be parsed.
+///
+/// A lease that an earlier release left there is refused too: its operation is at
+/// work or stopped in this workspace.
 pub fn read_lease(workspace_dir: &Path) -> anyhow::Result<Option<LeaseRecord>> {
+    if let Some((path, json)) = earlier_lease(workspace_dir)? {
+        return Err(
+            match crate::migrate::recognize(crate::migrate::Subject::OpLease(&json)) {
+                Some(earlier) => earlier.refusal(&path.reported()),
+                None => unreadable_lease(&path, "it names no operation"),
+            },
+        );
+    }
     let path = LeaseRecord::path_in(workspace_dir);
     if !path.exists() {
         return Ok(None);
@@ -2650,11 +2646,6 @@ pub fn read_lease(workspace_dir: &Path) -> anyhow::Result<Option<LeaseRecord>> {
     } else {
         None
     };
-    if shape_error.is_none() {
-        if let Some(earlier) = crate::migrate::recognize(crate::migrate::Subject::OpLease(&json)) {
-            return Err(earlier.refusal(&path.reported()));
-        }
-    }
     let why = if key_is_text("id") && key_is_text("owner") {
         let detail = match &shape_error {
             Some(e) => format!("in a shape this release does not read ({e:#})"),
@@ -2671,18 +2662,49 @@ pub fn read_lease(workspace_dir: &Path) -> anyhow::Result<Option<LeaseRecord>> {
             None => "it names no operation".to_owned(),
         }
     };
-    crate::refuse!(
+    Err(unreadable_lease(&path, &why))
+}
+
+fn unreadable_lease(path: &StatePath, why: &str) -> anyhow::Error {
+    crate::refusal::refusal(
         RefusalKind::UnreadableOpLease,
-        "the lease at {path} cannot be read ({why}), so which operation holds this \
-         workspace cannot be told. This removes it, and nothing else; an operation that \
-         still runs loses its hold on this workspace:\n  {discard}",
-        discard = discard_unreadable_record_at(path.dir()),
+        format!(
+            "the lease at {path} cannot be read ({why}), so which operation holds this \
+             workspace cannot be told. This removes it, and nothing else; an operation that \
+             still runs loses its hold on this workspace:\n  {discard}",
+            discard = discard_unreadable_record_at(path.dir()),
+        ),
     )
 }
 
-/// Remove the `.rwv-op-lease` lease file from `workspace_dir`. No-op if absent.
+/// What stands where earlier releases keep a lease, unless it's the file that shuts
+/// them out.
+fn earlier_lease(workspace_dir: &Path) -> anyhow::Result<Option<(StatePath, String)>> {
+    let path = crate::shut_out::path_in(workspace_dir);
+    match path.read_to_string() {
+        Ok(text) => Ok((!crate::shut_out::is_it(&text)).then_some((path, text))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(anyhow::Error::new(e).context(format!("failed to read {path}"))),
+    }
+}
+
+/// The workspace of the operation that `workspace_dir` is leased to, whichever
+/// release wrote the lease.
+pub(crate) fn leased_to(workspace_dir: &Path) -> Option<CanonicalPath> {
+    if let Ok(Some((_, json))) = earlier_lease(workspace_dir) {
+        let held: serde_json::Value = serde_json::from_str(&json).ok()?;
+        return Some(CanonicalPath::of(Path::new(held.get("owner")?.as_str()?)));
+    }
+    Some(read_lease(workspace_dir).ok()??.owner)
+}
+
+/// Remove the lease from `workspace_dir`, one of an earlier release's too. No-op if
+/// absent.
 pub fn clear_lease(workspace_dir: &Path) {
     let _ = LeaseRecord::path_in(workspace_dir).remove();
+    if let Ok(Some((path, _))) = earlier_lease(workspace_dir) {
+        let _ = path.remove();
+    }
 }
 
 /// Remove both op-state files (owner record + lease) from `workspace_dir`.
@@ -2850,7 +2872,7 @@ impl AcquiredOp {
 }
 
 /// The workspaces one op writes op-state into: the owner, which holds
-/// `.rwv-op`, and every workspace that holds a `.rwv-op-lease` pointing back
+/// `.rwv-op`, and every workspace that holds a `.rwv-op-held` pointing back
 /// at it.
 ///
 /// `sync` mutates only the workspace it runs in, so it has no leases;
@@ -2916,11 +2938,7 @@ impl TouchedWorkspaces {
 
 /// Remove the lease in `workspace_dir` if it points at `owner`.
 pub fn clear_lease_owned_by(workspace_dir: &Path, owner: &Path) {
-    if read_lease(workspace_dir)
-        .ok()
-        .flatten()
-        .is_some_and(|lease| lease.owner == CanonicalPath::of(owner))
-    {
+    if leased_to(workspace_dir).is_some_and(|held_by| held_by == CanonicalPath::of(owner)) {
         clear_lease(workspace_dir);
     }
 }
@@ -2979,7 +2997,7 @@ pub fn acquire_lease(
 /// Semantics:
 ///
 /// - The owner workspace gets `.rwv-op` written with the full `owner_record`.
-/// - Every lease workspace gets `.rwv-op-lease` written pointing back at the
+/// - Every lease workspace gets `.rwv-op-held` written pointing back at the
 ///   owner.
 /// - Every file is created with `O_CREAT|O_EXCL`. On `AlreadyExists` anywhere,
 ///   any files already created by *this* call are removed and the returned
@@ -3684,7 +3702,7 @@ mod tests {
     /// module is read by its name alone, a variant's own name is not a type
     /// it reaches, and a hand-written serde impl is not read at all, so a
     /// change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (11, "59903d1c87d2ae17");
+    const PINNED_SHAPE: (u32, &str) = (12, "59903d1c87d2ae17");
 
     const PINNED_LEASE_SHAPE: (u32, &str) = (1, "86dba665b9f88605");
 
@@ -3905,7 +3923,7 @@ mod tests {
             ("MemberPick", "#### `MemberPick`"),
             ("PinTakenIn", "#### `PinTakenIn`"),
             ("EntryTakenIn", "#### `EntryTakenIn`"),
-            ("WireLeaseRecord", "## `.rwv-op-lease`"),
+            ("WireLeaseRecord", "## `.rwv-op-held`"),
         ] {
             assert_eq!(
                 documented_fields(page, heading),
@@ -4116,7 +4134,7 @@ mod tests {
         let (source, target) = (place("src"), place("tgt"));
         let record = format!(
             r#"{{
-  "schema": 11,
+  "schema": 12,
   "release": "{release}",
   "id": "1779769917405921588",
   "verb": "land",
@@ -4307,7 +4325,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 12, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4335,7 +4353,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 12, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4357,7 +4375,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
+  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 12, "release": "0.0.0", "take_in": null
 }}
 "#
         )
@@ -4780,19 +4798,28 @@ mod tests {
     }
 
     #[test]
-    fn a_lease_with_no_schema_is_refused_through_the_registry() {
+    fn a_lease_of_an_earlier_release_is_refused_through_the_registry() {
         let tmp = crate::tempdir().unwrap();
-        let refused = planted_lease(tmp.path(), r#"{"id": "1", "owner": "/owner/ws"}"#);
-        assert_eq!(
-            crate::refusal::kind_of(&refused),
-            Some(RefusalKind::Unmigrated)
-        );
-        let message = format!("{refused:#}");
-        assert!(
-            message.contains("unmigrated op-record-schema")
-                && message.contains("rwv doctor --migrate"),
-            "{message}"
-        );
+        for lease in [
+            r#"{"id": "1", "owner": "/owner/ws"}"#,
+            r#"{"schema": 1, "release": "0.28.4", "id": "1", "owner": "/owner/ws", "created_at": null}"#,
+        ] {
+            let path = crate::shut_out::path_in(tmp.path());
+            path.publish(lease.as_bytes()).unwrap();
+            let refused = read_lease(tmp.path()).unwrap_err();
+            assert_eq!(
+                crate::refusal::kind_of(&refused),
+                Some(RefusalKind::Unmigrated)
+            );
+            let message = format!("{refused:#}");
+            assert!(
+                message.contains("unmigrated op-record-schema")
+                    && message.contains("rwv doctor --migrate"),
+                "{message}"
+            );
+            clear_lease_owned_by(tmp.path(), Path::new("/owner/ws"));
+            assert!(!path.exists());
+        }
     }
 
     #[test]

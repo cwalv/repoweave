@@ -21,7 +21,7 @@
 //!   acquisition → the acquired records are cleared (cleanup table row
 //!   "precondition refusal → cleared everywhere"). Verified by observing that
 //!   a follow-up `rwv land` doesn't get an in-flight refusal.
-//! * **Doctor dead-lease detection**: a `.rwv-op-lease` whose recorded owner
+//! * **Doctor dead-lease detection**: a `.rwv-op-held` whose recorded owner
 //!   has no matching `.rwv-op` is reported by `rwv doctor` and removed by
 //!   `rwv doctor --fix`. Structural check — no wall-clock input.
 
@@ -312,7 +312,7 @@ fn precondition_refusal_after_acquire_clears_op_state() {
         "owner record must not persist after precondition refusal at ww; got: {stderr}"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "target lease must not persist after precondition refusal at primary; \
          got: {stderr}"
     );
@@ -337,7 +337,7 @@ fn precondition_refusal_after_acquire_clears_op_state() {
 // Doctor: dead-lease detection + --fix.
 // ---------------------------------------------------------------------------
 //
-// Plant a `.rwv-op-lease` at ww whose recorded owner is a workspace with no
+// Plant a `.rwv-op-held` at ww whose recorded owner is a workspace with no
 // `.rwv-op`. Doctor reports it; `doctor --fix` removes it. Structural check —
 // no wall-clock input, no timeout.
 
@@ -357,7 +357,7 @@ fn doctor_reports_dead_op_lease_with_missing_owner_record() {
          \"created_at\": \"2026-05-27T10:00:00Z\"}}",
         owner = common::json_escaped(&ghost_owner),
     );
-    std::fs::write(ww.root.join(".rwv-op-lease"), &lease_json).unwrap();
+    std::fs::write(ww.root.join(common::OP_LEASE), &lease_json).unwrap();
 
     let assertion = rwv().arg("doctor").current_dir(&ww.root).assert();
     let output = assertion.get_output();
@@ -395,7 +395,7 @@ fn doctor_fix_removes_dead_op_lease() {
          \"created_at\": \"2026-05-27T10:00:00Z\"}}",
         owner = common::json_escaped(&ghost_owner),
     );
-    let lease_path = ww.root.join(".rwv-op-lease");
+    let lease_path = ww.root.join(common::OP_LEASE);
     std::fs::write(&lease_path, &lease_json).unwrap();
 
     let _ = rwv()
@@ -429,7 +429,7 @@ fn doctor_leaves_live_lease_alone() {
         "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"replay\", \
          \
-         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": null}}",
         src = common::json_escaped(&owner_ws),
         tgt = common::json_escaped(&ww.root),
     );
@@ -442,7 +442,7 @@ fn doctor_leaves_live_lease_alone() {
          \"created_at\": \"2026-05-27T10:00:00Z\"}}",
         owner = common::json_escaped(&owner_ws),
     );
-    std::fs::write(ww.root.join(".rwv-op-lease"), &lease_json).unwrap();
+    std::fs::write(ww.root.join(common::OP_LEASE), &lease_json).unwrap();
 
     let assertion = rwv().arg("doctor").current_dir(&ww.root).assert();
     let output = assertion.get_output();
@@ -478,7 +478,7 @@ fn doctor_reports_dead_op_lease_on_op_id_mismatch() {
         "{{\"id\": \"fresh-op\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"replay\", \
          \
-         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": null}}",
         src = common::json_escaped(&owner_ws),
         tgt = common::json_escaped(&ww.root),
     );
@@ -492,7 +492,7 @@ fn doctor_reports_dead_op_lease_on_op_id_mismatch() {
          \"created_at\": \"2026-05-27T10:00:00Z\"}}",
         owner = common::json_escaped(&owner_ws),
     );
-    std::fs::write(ww.root.join(".rwv-op-lease"), &stale_lease_json).unwrap();
+    std::fs::write(ww.root.join(common::OP_LEASE), &stale_lease_json).unwrap();
 
     let assertion = rwv().arg("doctor").current_dir(&ww.root).assert();
     let output = assertion.get_output();

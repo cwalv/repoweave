@@ -207,7 +207,7 @@ fn park_with_target_manifest_advanced(parent: &Path) -> Parked {
         "the parked op must leave the owner record in CWD"
     );
     assert!(
-        primary.root.join(".rwv-op-lease").exists(),
+        primary.root.join(common::OP_LEASE).exists(),
         "the parked op must leave the lease at the target"
     );
 
@@ -237,7 +237,7 @@ fn assert_target_restored(parked: &Parked) {
         "a clean abort clears the owner record"
     );
     assert!(
-        !parked.primary.root.join(".rwv-op-lease").exists(),
+        !parked.primary.root.join(common::OP_LEASE).exists(),
         "a clean abort clears the target's lease"
     );
 }

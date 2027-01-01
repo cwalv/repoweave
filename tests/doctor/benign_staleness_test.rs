@@ -674,7 +674,7 @@ fn assert_source_refusal_changed_nothing(f: &Fixture, out: &std::process::Output
     assert!(savepoint_refs(&f.ww.manifest_repo).is_empty());
     assert!(!f.ww.root.join(".rwv-op").exists());
     assert!(!f.main.root.join(".rwv-op").exists());
-    assert!(!f.main.root.join(".rwv-op-lease").exists());
+    assert!(!f.main.root.join(common::OP_LEASE).exists());
 }
 
 fn unborn(repo: &Path) {

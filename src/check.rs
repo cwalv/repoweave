@@ -493,7 +493,7 @@ pub enum CheckViolation {
         to_end: String,
     },
 
-    /// A `.rwv-op-lease` file whose recorded owner workspace has no matching
+    /// A `.rwv-op-held` file whose recorded owner workspace has no matching
     /// `.rwv-op` with the same op id — the **structural dead-lease** case.
     ///
     /// Unlike [`CheckViolation::OpStopped`], this **is** auto-fixable: the classification
@@ -7557,7 +7557,7 @@ fn scan_state_hygiene(
                 file: entry.file,
             });
         }
-        // Dead-lease check: a workspace holding an `.rwv-op-lease` whose
+        // Dead-lease check: a workspace holding an `.rwv-op-held` whose
         // recorded owner has no matching `.rwv-op` (or has one with a
         // different op id) is structurally broken. Classified by pointer
         // resolution alone — no wall-clock input. Safe to auto-fix by
@@ -7845,7 +7845,7 @@ fn scan_state_hygiene(
         .iter()
         .filter(|dir| {
             crate::op_state::OwnerRecord::path_in(dir).exists()
-                || crate::op_state::LeaseRecord::path_in(dir).exists()
+                || !matches!(crate::op_state::read_lease(dir), Ok(None))
         })
         .collect();
     let unreadable_roots: Vec<&Path> = holders
@@ -8418,7 +8418,7 @@ fn unreached_savepoint_tips(
 ///   only route from a starting state to a restore point; nothing reads a starting state as
 ///   one.
 /// - [`CheckViolation::DeadOpLease`] → [`crate::op_state::fix_dead_lease`]
-///   removes the dangling `.rwv-op-lease`. Safe by construction: the
+///   removes the dangling `.rwv-op-held`. Safe by construction: the
 ///   classification proved the lease is paired with no live owner record
 ///   (either the owner file is gone or the owner is now on a different
 ///   op), so no in-flight op can be disrupted. Structural — no wall-clock
@@ -10146,7 +10146,7 @@ impl CheckViolation {
                     None => String::new(),
                 };
                 format!(
-                    "{}/.rwv-op-lease: dead-op-lease op_id={op_id}{age_str} — {cause}; \
+                    "{}/.rwv-op-held: dead-op-lease op_id={op_id}{age_str} — {cause}; \
                          safe to auto-fix with `{fix}` (removes the lease file).",
                     workspace_dir.display()
                 )

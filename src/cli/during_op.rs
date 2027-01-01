@@ -198,13 +198,16 @@ pub(crate) fn refuse_where_held(
     }
 }
 
-/// Refuse `spelling` in a workspace that isn't migrated, before it writes. What
-/// runs during an operation goes on: it ends the stop that the migration waits for,
-/// or is the migration.
-pub(crate) fn refuse_where_unmigrated(spelling: &str, workspace: &Path) -> anyhow::Result<()> {
+/// Refuse `spelling` in a workspace that isn't migrated, before it writes, and shut
+/// the releases before this one out of one that is. What runs during an operation
+/// goes on: it ends the stop that the migration waits for, or is the migration.
+pub(crate) fn shut_out_or_refuse(spelling: &str, workspace: &Path) -> anyhow::Result<()> {
     match during_an_operation(spelling) {
         DuringAnOperation::Runs => Ok(()),
-        DuringAnOperation::Refused => crate::migrate::refuse_unmigrated_workspace(workspace),
+        DuringAnOperation::Refused => {
+            crate::migrate::refuse_unmigrated_workspace(workspace)?;
+            crate::shut_out::lay_telling(workspace)
+        }
     }
 }
 

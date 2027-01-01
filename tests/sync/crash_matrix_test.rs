@@ -256,7 +256,7 @@ fn plant_owner_record(workspace: &Path, rec: &OwnerRecordFixture) {
         "{{\"id\": \"{id}\", \"verb\": \"{verb}\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": {retire}, \
          \"phase\": \"{phase}\", \
-         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": {take_in}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": {take_in}}}",
         take_in = if rec.verb_str == "land" {
             let mut plan: repoweave::op_state::TakeInRecord = serde_json::from_str(
                 &common::land_plan_json(workspace, Path::new(&rec.target), "web-app"),
@@ -304,7 +304,7 @@ fn plant_lease(workspace: &Path, owner: &Path, id: &str) {
         "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{id}\", \"owner\": \"{owner}\", \"created_at\": \"2026-06-10T00:00:00Z\"}}",
         owner = common::json_escaped(owner),
     );
-    std::fs::write(workspace.join(".rwv-op-lease"), body).unwrap();
+    std::fs::write(workspace.join(common::OP_LEASE), body).unwrap();
 }
 
 fn plant_savepoint(repo: &Path, op_id: &str) {
@@ -429,7 +429,7 @@ fn assert_quiescent_land_continued_clean(
         "[cell {cell_name}] owner record must be cleared after land --continue"
     );
     assert!(
-        !ww.root.join(".rwv-op-lease").exists(),
+        !ww.root.join(common::OP_LEASE).exists(),
         "[cell {cell_name}] no lease should exist after quiescent land"
     );
     assert_eq!(
@@ -469,7 +469,7 @@ fn assert_land_continued_clean(
         "[cell {cell_name}] owner record must be cleared after land --continue"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "[cell {cell_name}] lease must be cleared after land --continue"
     );
     assert_eq!(
@@ -493,7 +493,7 @@ fn assert_land_aborted_clean(
         "[cell {cell_name}] owner record must be cleared by abort"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "[cell {cell_name}] target lease must be cleared by abort"
     );
     assert_eq!(
@@ -1522,7 +1522,7 @@ fn cell_j_advance_target_land_foreign_tip_is_kept_and_restored() {
         foreign_tip
     );
     assert!(!ww.root.join(".rwv-op").exists());
-    assert!(!primary.root.join(".rwv-op-lease").exists());
+    assert!(!primary.root.join(common::OP_LEASE).exists());
 }
 
 // ===========================================================================
@@ -1625,7 +1625,7 @@ fn cell_e_retire_land_owner_continue_when_reconciled() {
         "workweave must be deleted after a successful retire"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "target lease must be cleared after a successful retire"
     );
 }
@@ -1755,7 +1755,7 @@ fn cell_e_retire_land_lease_continue_when_reconciled() {
         "workweave must be deleted (lease-side --continue identical to owner-side)"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "target lease must be cleared after lease-side retire --continue"
     );
 }
@@ -1832,7 +1832,7 @@ fn cell_j_retire_land_owner_abort_restores_target() {
         "owner record cleared after abort"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "target lease cleared after abort"
     );
 }
@@ -2104,7 +2104,7 @@ fn cell_continue_after_the_target_moved_refuses_and_abort_ends_it() {
     );
     assert!(!ww.root.join(".rwv-op").exists(), "the abort ends the op");
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "the abort ends the op in the target too"
     );
     assert_eq!(
@@ -2328,7 +2328,7 @@ fn cell7_record(primary: &Workspace, ww: &Workspace, op_id: &str) -> String {
         "{{\"id\": \"{op_id}\", \"verb\": \"sync\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"replay\", \
-         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": null}}",
         src = common::json_escaped(&primary.root),
         tgt = common::json_escaped(&ww.root),
     )

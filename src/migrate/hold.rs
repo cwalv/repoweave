@@ -50,3 +50,17 @@ pub(super) fn current(workspace: &Path) -> Option<String> {
         Hold::None | Hold::Old => None,
     }
 }
+
+/// Why what only this release reads isn't written in `workspace`, and the line that
+/// ends it: an operation of any release is at work or stopped there.
+pub(super) fn any(workspace: &Path) -> Option<(String, String)> {
+    let why = "an operation holds this workspace";
+    match of(workspace) {
+        Hold::None => None,
+        Hold::Current(line) => Some((why.to_owned(), line)),
+        Hold::Old => Some((
+            format!("{why}; {}", super::op_record::WRITER_ENDS_IT),
+            op_state::discard_unreadable_record_at(workspace),
+        )),
+    }
+}

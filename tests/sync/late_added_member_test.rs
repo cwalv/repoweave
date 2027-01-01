@@ -386,7 +386,7 @@ fn a_land_does_not_park_on_a_member_its_target_lacks() {
         describe(&landed)
     );
     assert!(
-        !child.join(".rwv-op").exists() && !parent.join(".rwv-op-lease").exists(),
+        !child.join(".rwv-op").exists() && !parent.join(common::OP_LEASE).exists(),
         "no op may be left parked"
     );
     assert_worktree_at(

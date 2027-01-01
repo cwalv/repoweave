@@ -2801,7 +2801,7 @@ fn dead_op_lease_names_fix_verb_and_carries_the_lease_age_in_json() {
         "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"audit-dead-op-1\", \"owner\": \"{}\", \"created_at\": \"2026-01-01T00:00:00Z\"}}",
         common::json_escaped(&ghost_owner),
     );
-    std::fs::write(root.join(".rwv-op-lease"), &lease_json).unwrap();
+    std::fs::write(root.join(common::OP_LEASE), &lease_json).unwrap();
 
     let project_dir = root.join("projects").join("my-app");
     write_manifest(&project_dir, &[]);

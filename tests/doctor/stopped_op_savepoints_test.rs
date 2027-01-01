@@ -483,7 +483,7 @@ fn a_seat_that_is_away_keeps_its_lease_claim_registrations_and_savepoints() {
         if !recorded {
             unrecord_the_seat(&ready);
         }
-        let lease = ready.primary.root.join(".rwv-op-lease");
+        let lease = ready.primary.root.join(common::OP_LEASE);
         assert!(lease.exists() && ready.seat.root.join(".rwv-op").exists());
         let claims = |root: &Path| {
             common::git_in(
@@ -674,7 +674,7 @@ fn doctor_elsewhere_while_a_landing_is_held_leaves_what_it_holds_and_it_complete
             claims.sort();
             (
                 std::fs::read_to_string(stopped.seat.root.join(".rwv-op")).ok(),
-                std::fs::read_to_string(stopped.primary.root.join(".rwv-op-lease")).ok(),
+                std::fs::read_to_string(stopped.primary.root.join(common::OP_LEASE)).ok(),
                 claims,
                 common::git_in(&stopped.primary.lib, &["worktree", "list", "--porcelain"]),
                 common::git_in(
@@ -743,7 +743,7 @@ fn the_lines_a_gone_seats_lease_prints_end_it_when_run_in_turn() {
     }
     let ready = ready_to_sync(false);
     kill_the_landing_at(&ready, "target-fast-forwarded");
-    let lease = ready.primary.root.join(".rwv-op-lease");
+    let lease = ready.primary.root.join(common::OP_LEASE);
     assert!(lease.exists());
     std::fs::remove_dir_all(&ready.seat.root).unwrap();
 

@@ -565,7 +565,7 @@ fn a_pull_that_cannot_file_a_starting_state_does_not_start() {
         );
     }
     assert!(!weave.primary.join(".rwv-op").exists());
-    assert!(!weave.primary.join(".rwv-op-lease").exists());
+    assert!(!weave.primary.join(common::OP_LEASE).exists());
 
     weave.git_project(&["update-ref", "-d", "refs/rwv/pre-op"]);
     let again = weave.rwv(&["pull", "--merge-upstream"]);

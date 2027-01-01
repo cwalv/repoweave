@@ -356,7 +356,7 @@ fn land_target_colliding_untracked_file_parks_recoverably_then_continues() {
         "owner record must remain in CWD after the collision refusal"
     );
     assert!(
-        primary.root.join(".rwv-op-lease").exists(),
+        primary.root.join(common::OP_LEASE).exists(),
         "target lease must remain after the collision refusal"
     );
     assert!(

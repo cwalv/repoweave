@@ -245,6 +245,7 @@ pub mod settle;
 pub mod setup;
 pub mod share;
 pub(crate) mod shared_members;
+pub(crate) mod shut_out;
 pub mod skipped;
 pub(crate) mod stack;
 pub(crate) mod staged_markers;

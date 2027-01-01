@@ -48,6 +48,9 @@ pub enum StateFile {
     OpRecord,
     /// Created exclusively, and never replaced.
     OpLease,
+    /// Laid where nothing stands under the name, and written by the plan that makes a
+    /// workweave. Nothing of this release removes it but what removes its workspace.
+    ShutOut,
     /// Claimed, and removed on release.
     OwnedDigestsClaim,
     /// Claimed, and removed on release.
@@ -97,7 +100,7 @@ pub(crate) fn is_rwvs_own(name: &str) -> bool {
 pub const OPERATOR_AUTHORED: [&str; 1] = [crate::manifest::Manifest::FILE_NAME];
 
 impl StateFile {
-    pub const ALL: [StateFile; 21] = [
+    pub const ALL: [StateFile; 22] = [
         StateFile::OwnedDigests,
         StateFile::ActiveProject,
         StateFile::WorkweaveMarker,
@@ -108,6 +111,7 @@ impl StateFile {
         StateFile::WorkspaceState,
         StateFile::OpRecord,
         StateFile::OpLease,
+        StateFile::ShutOut,
         StateFile::OwnedDigestsClaim,
         StateFile::IndexClaim,
         StateFile::FetchClaim,
@@ -133,6 +137,7 @@ impl StateFile {
             StateFile::WorkspaceState => crate::alignment::WORKSPACE_STATE_FILE,
             StateFile::OpRecord => crate::op_state::OP_STATE_FILE,
             StateFile::OpLease => crate::op_state::OP_LEASE_FILE,
+            StateFile::ShutOut => crate::shut_out::FILE,
             StateFile::OwnedDigestsClaim => crate::owned_state::OWNED_DIGESTS_CLAIM_FILE,
             StateFile::IndexClaim => crate::workweave_index::INDEX_CLAIM_FILE,
             StateFile::FetchClaim => crate::fetch_claim::FETCH_CLAIM_FILE,
@@ -155,6 +160,7 @@ impl StateFile {
             | StateFile::WorkweaveIndex
             | StateFile::WorkspaceState
             | StateFile::OpRecord
+            | StateFile::ShutOut
             | StateFile::CheckoutMarker
             | StateFile::CheckoutRecord
             | StateFile::Integration

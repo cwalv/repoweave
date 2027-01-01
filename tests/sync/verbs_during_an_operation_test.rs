@@ -226,7 +226,7 @@ fn every_writing_verb_refuses_in_a_stopped_landings_source_and_leased_target() {
     let out = run(&["land", "--history", "linear"], &weave.seat);
     assert!(!out.status.success(), "{}", describe(&out));
     assert!(weave.seat.join(".rwv-op").exists());
-    assert!(weave.primary.join(".rwv-op-lease").exists());
+    assert!(weave.primary.join(common::OP_LEASE).exists());
     sweep(&[&weave.seat, &weave.primary], RefusalKind::OpInProgress);
 }
 
@@ -368,7 +368,7 @@ fn landing_killed_at_ending() -> (Weave, String) {
             .unwrap_or_else(|e| panic!("the landing reaches ending: {e}")),
     );
     assert!(weave.seat.join(".rwv-op").exists());
-    assert!(!weave.primary.join(".rwv-op-lease").exists());
+    assert!(!weave.primary.join(common::OP_LEASE).exists());
     let doctor = describe(&run(&["doctor"], &weave.primary));
     let finding = doctor
         .lines()
@@ -416,7 +416,7 @@ fn doctor_judges_no_alignment_in_a_workspace_a_landing_leases() {
     let weave = weave();
     let out = run(&["land", "--history", "linear"], &weave.seat);
     assert!(!out.status.success(), "{}", describe(&out));
-    assert!(weave.primary.join(".rwv-op-lease").exists());
+    assert!(weave.primary.join(common::OP_LEASE).exists());
     assert!(!weave.primary.join(".rwv-op").exists());
     common::git_in(common::under(&weave.primary, DOCS), &["switch", "--detach"]);
 

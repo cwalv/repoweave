@@ -1,0 +1,107 @@
+//! The file at the root of a workspace that shuts rwv 0.28.4 and every release before
+//! it out. They take it for the lease of an operation in a schema they don't know, and
+//! refuse each command that writes, saying that a newer rwv wrote it.
+
+use crate::durable_file::CreateNewError;
+use crate::state_file::{StateFile, StatePath};
+use std::path::Path;
+
+/// The name those releases keep a lease under. This one keeps its own under another.
+pub(crate) const FILE: &str = ".rwv-op-lease";
+
+/// They wrote a lease in schema 1, or in none.
+const SCHEMA: u64 = 2;
+
+/// Those releases print it after "rwv", as the release that wrote the lease.
+const WRITER: &str = "of a later release than 0.28.4, to which this weave was migrated,";
+
+const WHAT: &str = "It keeps rwv 0.28.4 and earlier from writing in this workspace, where a \
+                    newer rwv works. It is no lease of an operation.";
+
+pub(crate) fn path_in(workspace: &Path) -> StatePath {
+    StateFile::ShutOut.in_dir(workspace)
+}
+
+/// The file as a plan writes it.
+pub(crate) fn for_a_plan(workspace: &Path) -> (StatePath, Vec<u8>) {
+    (path_in(workspace), text())
+}
+
+fn text() -> Vec<u8> {
+    let held = serde_json::json!({
+        "what": WHAT,
+        "schema": SCHEMA,
+        "release": WRITER,
+        "id": "none",
+        "owner": "none",
+    });
+    format!("{held:#}\n").into_bytes()
+}
+
+/// Whether what stands under the name is this file, and not the lease of an
+/// operation that an earlier release began.
+pub(crate) fn is_it(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|held| held.get("schema")?.as_u64())
+        .is_some_and(|schema| schema >= SCHEMA)
+}
+
+/// Lay it in `workspace` where nothing stands under its name. Returns whether it was
+/// laid now.
+pub(crate) fn lay(workspace: &Path) -> anyhow::Result<bool> {
+    let path = path_in(workspace);
+    if path.symlink_metadata().is_ok() {
+        return Ok(false);
+    }
+    match path.create(&text()) {
+        Ok(()) => {
+            if workspace.join(".git").exists() {
+                let _ = crate::workweave_index::ensure_ignored_in_dir(workspace, FILE);
+            }
+            Ok(true)
+        }
+        Err(CreateNewError::AlreadyExists) => Ok(false),
+        Err(CreateNewError::Io(e)) => {
+            Err(anyhow::Error::new(e).context(format!("could not write {path}")))
+        }
+        Err(CreateNewError::NoExclusivePublish(e)) => Err(e),
+    }
+}
+
+/// [`lay`] it before a command writes in `workspace`, and say so where it was missing.
+pub(crate) fn lay_telling(workspace: &Path) -> anyhow::Result<()> {
+    if lay(workspace)? {
+        eprintln!(
+            "rwv: wrote {}: rwv 0.28.4 and earlier write nothing in this workspace from now \
+             on. To go back to such a release, delete that file and each \
+             projects/<project>/{} here",
+            path_in(workspace),
+            crate::owned_state::OWNED_DIGESTS_FILE,
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lease_of_an_earlier_release_is_not_it_and_stays() {
+        assert!(is_it(&String::from_utf8(text()).unwrap()));
+        let tmp = crate::tempdir().unwrap();
+        for lease in [
+            r#"{"schema": 1, "release": "0.28.4", "id": "1", "owner": "/w"}"#,
+            r#"{"id": "1", "owner": "/w"}"#,
+            "not json",
+        ] {
+            assert!(!is_it(lease), "{lease}");
+            path_in(tmp.path()).publish(lease.as_bytes()).unwrap();
+            assert!(!lay(tmp.path()).unwrap());
+            assert_eq!(path_in(tmp.path()).read_to_string().unwrap(), lease);
+        }
+        path_in(tmp.path()).remove().unwrap();
+        assert!(lay(tmp.path()).unwrap() && !lay(tmp.path()).unwrap());
+    }
+}

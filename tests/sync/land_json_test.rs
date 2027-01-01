@@ -532,7 +532,7 @@ fn write_land_owner_record_at_advance_target(workspace: &Path, target: &Path) {
         "{{\"id\": \"{RESUMED_OP_ID}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"advance-target\", \
-         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(workspace),
         tgt = common::json_escaped(target),
         plan = common::land_plan_json(workspace, target, "web-app"),
@@ -547,7 +547,7 @@ fn write_lease(workspace: &Path, owner: &Path) {
          \"created_at\": \"2026-06-10T00:00:00Z\"}}",
         owner = common::json_escaped(owner),
     );
-    std::fs::write(workspace.join(".rwv-op-lease"), body).unwrap();
+    std::fs::write(workspace.join(common::OP_LEASE), body).unwrap();
 }
 
 fn create_savepoint(repo: &Path) {

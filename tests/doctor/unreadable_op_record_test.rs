@@ -164,7 +164,7 @@ fn park() -> Parked {
         transcript(&out)
     );
     assert!(parked.seat.root.join(".rwv-op").exists());
-    assert!(parked.primary.root.join(".rwv-op-lease").exists());
+    assert!(parked.primary.root.join(common::OP_LEASE).exists());
     parked
 }
 
@@ -224,7 +224,7 @@ fn land(parked: &Parked) {
 
 fn assert_no_op_residue(parked: &Parked) {
     assert!(!record_path(parked).exists());
-    assert!(!parked.primary.root.join(".rwv-op-lease").exists());
+    assert!(!parked.primary.root.join(common::OP_LEASE).exists());
     for repo in [
         &parked.seat.lib,
         &parked.seat.project,
@@ -377,7 +377,7 @@ fn a_record_that_names_no_op_is_ended_by_the_verb_its_error_names() {
         transcript(&out)
     );
     assert!(!record_path(&parked).exists());
-    assert!(!target.join(".rwv-op-lease").exists());
+    assert!(!target.join(common::OP_LEASE).exists());
     assert!(
         mid_op(&parked.seat.lib),
         "nothing is canceled without the record"
@@ -530,7 +530,7 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
          the discard lists them:\n{stderr}"
     );
     assert!(!record_path(&parked).exists());
-    assert!(!target.join(".rwv-op-lease").exists());
+    assert!(!target.join(common::OP_LEASE).exists());
 }
 
 /// A landing stopped in a member, its record then discarded: the step
@@ -649,7 +649,7 @@ fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
     common::git_in(&parked.seat.lib, &["rebase", "--abort"]);
     succeed(&parked.primary.root, &delete);
     assert!(!parked.seat.root.exists());
-    assert!(!parked.primary.root.join(".rwv-op-lease").exists());
+    assert!(!parked.primary.root.join(common::OP_LEASE).exists());
 }
 
 /// A stop in the primary weave whose project checkout directory was deleted:

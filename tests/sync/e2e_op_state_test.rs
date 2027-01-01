@@ -445,7 +445,7 @@ fn continue_with_history_flag_is_rejected() {
         "{{\"id\": \"test-exclusive-1234\", \"verb\": \"sync\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"replay\", \
          \
-         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": null}}",
         src = common::json_escaped(&primary.root),
         tgt = common::json_escaped(&ww.root),
     );
@@ -704,7 +704,7 @@ fn abort_from_cwd_cleans_cross_workspace_op_state() {
         "the parked op must leave the owner record in CWD"
     );
     assert!(
-        primary.root.join(".rwv-op-lease").exists(),
+        primary.root.join(common::OP_LEASE).exists(),
         "the parked op must leave the lease at the target"
     );
 
@@ -718,7 +718,7 @@ fn abort_from_cwd_cleans_cross_workspace_op_state() {
     );
     // Lease at primary should be removed.
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "primary's lease file should be removed after abort (cross-workspace)"
     );
 }
@@ -738,7 +738,7 @@ fn abort_restores_repos_and_removes_op_state() {
     let op_state_json = format!(
         "{{\"id\": \"{op_id}\", \"verb\": \"sync\", \"history\": null, \"project\": \"web-app\", \"source\": \"{src}\", \
          \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"replay\", \
-         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": null}}",
         src = common::json_escaped(&primary.root),
         tgt = common::json_escaped(&ww.root),
     );
@@ -766,7 +766,7 @@ fn abort_restores_repos_and_removes_op_state() {
 //
 // The op-state mutex must extend beyond `sync`: every verb that mutates repo
 // state in an involved workspace (`update`, `lock --commit`, `workweave
-// delete`, retire) refuses while a `.rwv-op` / `.rwv-op-lease` involves that
+// delete`, retire) refuses while a `.rwv-op` / `.rwv-op-held` involves that
 // workspace. Each refusal names the in-flight op (verb), its age, and the two
 // exits (`--continue` from the owning workspace / `rwv abort`). The `workweave
 // delete` case lives in `workweave_topology_parent_test.rs` where the fixture
@@ -779,7 +779,7 @@ fn plant_owner_record(ws_root: &Path, verb: &str, phase: &str, src: &Path, tgt: 
         "{{\"id\": \"planted-op-1234\", \"verb\": \"{verb}\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"{phase}\", \
          \
-         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": null}}",
         src = common::json_escaped(src),
         tgt = common::json_escaped(tgt),
     );
@@ -934,7 +934,7 @@ fn mid_op_activate_refuses_and_clears_with_the_record() {
         .success();
 }
 
-/// A workspace holding only a thin `.rwv-op-lease` (not the owner record) also
+/// A workspace holding only a thin `.rwv-op-held` (not the owner record) also
 /// refuses; the guard follows the lease pointer to name the op / age / exits.
 #[test]
 fn mid_op_lease_side_verb_refuses_and_names_owner() {
@@ -948,7 +948,7 @@ fn mid_op_lease_side_verb_refuses_and_names_owner() {
          \"created_at\": \"2026-05-27T10:00:00Z\"}}",
         owner = common::json_escaped(&ww.root),
     );
-    std::fs::write(primary.root.join(".rwv-op-lease"), &lease_json).unwrap();
+    std::fs::write(primary.root.join(common::OP_LEASE), &lease_json).unwrap();
 
     // From the LEASED workspace (primary), `rwv update` must refuse, following
     // the lease pointer to the owner record for the rich message.

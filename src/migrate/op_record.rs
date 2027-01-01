@@ -1,9 +1,12 @@
 use super::{content, locate, Arm, Earlier, Standing, Unmigrated};
-use crate::op_state::{discard_unreadable_record_at, LeaseRecord, OwnerRecord};
+use crate::op_state::{discard_unreadable_record_at, OwnerRecord};
 use std::path::{Path, PathBuf};
 
-/// The record schemas earlier releases wrote: 8 by 0.26, 9 by 0.27, 10 by 0.28.
-const RELEASED_EARLIER: [u64; 3] = [8, 9, 10];
+/// The record schemas earlier releases wrote: 8 by 0.26, 9 by 0.27, 10 and 11 by 0.28.
+const RELEASED_EARLIER: [u64; 4] = [8, 9, 10, 11];
+
+/// The schema of the leases that 0.28 wrote.
+const LEASED_EARLIER: u64 = 1;
 
 fn object(json: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
     match serde_json::from_str(json).ok()? {
@@ -30,9 +33,14 @@ pub(super) fn recognizes_record(json: &str) -> bool {
     })
 }
 
-/// An operation lease with no schema.
+/// An operation lease as an earlier release wrote it.
 pub(super) fn recognizes_lease(json: &str) -> bool {
-    object(json).is_some_and(|held| names(&held, &["id", "owner"]) && !held.contains_key("schema"))
+    object(json).is_some_and(|held| {
+        names(&held, &["id", "owner"])
+            && held
+                .get("schema")
+                .is_none_or(|schema| schema.as_u64() == Some(LEASED_EARLIER))
+    })
 }
 
 struct Site {
@@ -59,7 +67,7 @@ fn workspaces(
 
 fn found_in(workspace: &Path) -> Vec<Site> {
     let record = OwnerRecord::path_in(workspace);
-    let lease = LeaseRecord::path_in(workspace);
+    let lease = crate::shut_out::path_in(workspace);
     let mut sites = Vec::new();
     if record
         .read_to_string()

@@ -136,7 +136,7 @@ fn write_owner_record(workspace: &Path, source: &Path, target: &Path, phase: &st
         "{{\"id\": \"reentry-test-{phase}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"{phase}\", \
          \
-         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(source),
         tgt = common::json_escaped(target),
         plan = common::land_plan_json(source, target, "web-app"),
@@ -240,7 +240,7 @@ fn write_land_owner_record_at_advance_target(workspace: &Path, target: &Path) {
         "{{\"id\": \"reentry-test-advance\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"advance-target\", \
-         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(workspace),
         tgt = common::json_escaped(target),
         plan = common::land_plan_json(workspace, target, "web-app"),
@@ -254,7 +254,7 @@ fn write_lease(workspace: &Path, owner: &Path) {
          \"created_at\": \"2026-06-10T00:00:00Z\"}}",
         owner = common::json_escaped(owner),
     );
-    std::fs::write(workspace.join(".rwv-op-lease"), body).unwrap();
+    std::fs::write(workspace.join(common::OP_LEASE), body).unwrap();
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn advance_target_reentry_on_equal_tips_is_a_noop_success() {
         "owner record must be cleared"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "lease must be cleared"
     );
     assert_eq!(
@@ -424,7 +424,7 @@ fn continue_refuses_a_sync_invocation_against_a_land_op() {
         "the owner record must survive the refusal"
     );
     assert!(
-        primary.root.join(".rwv-op-lease").exists(),
+        primary.root.join(common::OP_LEASE).exists(),
         "the target lease must survive the refusal"
     );
 }
@@ -438,7 +438,7 @@ fn continue_refuses_a_sync_invocation_against_a_land_op() {
 // state is identical to what an owner-side `--continue` would produce:
 //   - target's project tip advanced to the owner's converged tip;
 //   - owner's savepoints dropped;
-//   - both the owner record (.rwv-op) and the lease (.rwv-op-lease) cleared.
+//   - both the owner record (.rwv-op) and the lease (.rwv-op-held) cleared.
 //
 // Pre-fix, lease-side `--continue` runs the engine against the lease's own
 // CWD (cwd_ctx / cwd_workspace_dir resolved from invocation CWD): replay
@@ -460,7 +460,7 @@ fn write_land_owner_record_at_phase(
         "{{\"id\": \"{id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"{phase}\", \
          \
-         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(source),
         tgt = common::json_escaped(target),
         plan = common::land_plan_json(source, target, "web-app"),
@@ -473,7 +473,7 @@ fn write_lease_with_id(workspace: &Path, owner: &Path, id: &str) {
         "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{id}\", \"owner\": \"{owner}\", \"created_at\": \"2026-06-10T00:00:00Z\"}}",
         owner = common::json_escaped(owner),
     );
-    std::fs::write(workspace.join(".rwv-op-lease"), body).unwrap();
+    std::fs::write(workspace.join(common::OP_LEASE), body).unwrap();
 }
 
 #[test]
@@ -567,7 +567,7 @@ fn land_continue_from_lease_workspace_drives_owner_to_clean_state() {
         "owner record must be cleared after lease-side --continue"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "lease must be cleared after lease-side --continue"
     );
 
@@ -729,7 +729,7 @@ fn write_land_retire_record(
     let body = format!(
         "{{\"id\": \"{id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": true, \"phase\": \"retire\", \
-         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(source),
         tgt = common::json_escaped(target),
         plan = serde_json::to_string(&plan).unwrap(),
@@ -772,7 +772,7 @@ fn a_retire_over_a_held_workweave_ends_the_landing_and_leaves_the_workweave() {
     assert_eq!(out.status.code(), Some(3), "{stderr}");
     assert!(!ww.root.join(".rwv-op").exists(), "{stderr}");
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "a landing at retire holds no lease on its target"
     );
 
@@ -834,7 +834,7 @@ fn the_delete_a_left_workweave_names_takes_it_once_the_operator_cleaned_up() {
         "workweave directory must be deleted after successful retire"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "target lease must be cleared after successful retire"
     );
 }
@@ -926,7 +926,7 @@ fn retire_abort_restores_source_and_target() {
         "owner record must be cleared by abort"
     );
     assert!(
-        !primary.root.join(".rwv-op-lease").exists(),
+        !primary.root.join(common::OP_LEASE).exists(),
         "target lease must be cleared by abort"
     );
 
@@ -994,7 +994,7 @@ fn write_land_record_with_history(owner: &Path, target: &Path, history: &str, id
         "{{\"id\": \"{id}\", \"verb\": \"land\", \"history\": {history}, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"advance-target\", \
-         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(owner),
         tgt = common::json_escaped(target),
         plan = common::land_plan_json(owner, target, "web-app"),

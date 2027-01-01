@@ -746,7 +746,7 @@ fn a_stopped_adoption_is_put_back_by_abort() {
     assert!(source.join("zeta/lib").exists());
     assert!(!dest.join(LIB).exists());
     assert!(!dest.join(".rwv-op").exists());
-    assert!(!source.join(".rwv-op-lease").exists());
+    assert!(!source.join(common::OP_LEASE).exists());
     assert_eq!(
         std::fs::read_to_string(source.join(".rwv-active"))
             .unwrap()

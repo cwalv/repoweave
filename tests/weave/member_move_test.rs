@@ -584,11 +584,11 @@ fn a_move_that_an_older_rwv_left_is_refused_with_both_ways_and_the_one_here_tell
 
     let out = cli::run(&["abort"], &w.ws);
 
-    let said = cli::refused(&out, repoweave::refusal::RefusalKind::UnreadableOpRecord);
-    assert!(said.contains("rwv 0.28.4 wrote it"), "{said}");
-    assert!(said.contains("finishes it or aborts it"), "{said}");
+    let said = cli::refused(&out, repoweave::refusal::RefusalKind::Unmigrated);
+    assert!(said.contains("can still end it whole"), "{said}");
     assert!(said.contains("moves nothing back"), "{said}");
     let ends = "abort --discard-unreadable-record";
+    let said = cli::describe(&cli::run(&["doctor", "--migrate"], &w.ws));
     assert!(said.lines().any(|line| line.ends_with(ends)), "{said}");
     let ends: Vec<&str> = ends.split(' ').collect();
     let told = cli::describe(&cli::succeed(&ends, &w.ws));

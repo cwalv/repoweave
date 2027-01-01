@@ -796,6 +796,12 @@ pub fn take_offline(clone: impl AsRef<std::path::Path>) {
     git_in(&clone, &["config", &offline_key(url.trim()), url.trim()]);
 }
 
+/// What a workspace that an operation works in, and that isn't its own, holds.
+pub const OP_LEASE: &str = ".rwv-op-held";
+
+/// What shuts 0.28.4 and earlier out of a workspace: the name of their lease.
+pub const SHUT_OUT: &str = ".rwv-op-lease";
+
 /// The `.gitattributes` text assigning `rwv.lock` the lock merge driver.
 pub const LOCK_DRIVER_ATTRIBUTE: &str = "rwv.lock merge=rwv-lock\n";
 

@@ -561,7 +561,7 @@ fn an_update_that_cannot_file_a_starting_state_does_not_start() {
         );
     }
     assert!(!ws.workspace.join(".rwv-op").exists());
-    assert!(!ws.workspace.join(".rwv-op-lease").exists());
+    assert!(!ws.workspace.join(common::OP_LEASE).exists());
 
     common::git_in(&lib_dir, &["update-ref", "-d", "refs/rwv/pre-op"]);
     rwv()

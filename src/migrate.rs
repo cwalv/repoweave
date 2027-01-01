@@ -30,6 +30,7 @@ mod model_link;
 mod op_record;
 mod pre_flat;
 pub mod removed_spellings;
+mod shut_out;
 mod starting_state_refs;
 
 /// The oldest release whose state an arm migrates.
@@ -102,7 +103,7 @@ impl Arm {
             Arm::GitaIntegration => (Release(0, 1, 0), Release(0, 28, 4)),
             Arm::LockDriver => (Release(0, 13, 0), Release(0, 28, 2)),
             Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 28, 4)),
-            Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 28, 1)),
+            Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 28, 4)),
             Arm::StartingStateRefs => (Release(0, 5, 0), Release(0, 25, 0)),
             Arm::BranchRecords => (Release(0, 9, 0), Release(0, 25, 0)),
             Arm::HistoryUnset => (Release(0, 17, 0), Release(0, 26, 1)),
@@ -279,8 +280,8 @@ impl Arm {
             },
             Arm::OpRecordSchema => &ArmEntry {
                 state: "A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier \
-                        release wrote: a record with no schema or in schema 8, 9 or 10, a lease with \
-                        no schema.",
+                        release wrote: a record with no schema or in schema 8, 9, 10 or 11, a \
+                        lease with no schema or in schema 1.",
                 why: "An operation record is read only by the release that wrote its schema: \
                       this release can neither resume an earlier one nor roll it back, so \
                       what it holds is released by discarding it.",
@@ -1292,6 +1293,7 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
             },
         }
     }
+    had |= shut_out::lay_everywhere(&crate::views::Views::new(), primary)?;
     let unnamed = marker_name::withhold_unnamed(&crate::views::Views::new(), primary);
     let remaining = scan_in(ledger, &crate::views::Views::new(), primary, &Reach::Weave);
     if remaining.is_empty() && unnamed == 0 {

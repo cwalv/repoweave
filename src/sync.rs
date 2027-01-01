@@ -9850,8 +9850,8 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
                 }
                 op_state::clear_lease(here.as_path());
                 eprintln!(
-                    "removed the unreadable lease at {}",
-                    op_state::LeaseRecord::path_in(here.as_path())
+                    "removed the unreadable lease in {}",
+                    here.as_path().display()
                 );
                 return Ok(Aborted {
                     how: AbortHow::DiscardedUnreadableRecord,
@@ -9894,10 +9894,7 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
     );
     for other in others {
         if !workspaces.contains(&other)
-            && op_state::read_lease(other.as_path())
-                .ok()
-                .flatten()
-                .is_some_and(|lease| lease.owner == owner)
+            && op_state::leased_to(other.as_path()).is_some_and(|held_by| held_by == owner)
         {
             workspaces.push(other);
         }

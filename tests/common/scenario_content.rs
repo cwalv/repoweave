@@ -784,7 +784,7 @@ impl<'a> Watch<'a> {
             .iter()
             .flat_map(|place| {
                 let root = self.sandbox.place_root(place);
-                [root.join(".rwv-op"), root.join(".rwv-op-lease")]
+                [root.join(".rwv-op"), root.join(crate::common::OP_LEASE)]
             })
             .filter(|file| file.exists())
             .collect()

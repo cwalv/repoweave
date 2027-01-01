@@ -237,6 +237,7 @@ impl<'a> Making<'a> {
             let _ = std::fs::remove_dir(dir.parent().unwrap_or(&dir));
             let _ = std::fs::remove_dir(&self.root);
         })?;
+        crate::shut_out::lay(&self.root)?;
         let (mut failed, mut placements) = (Vec::new(), Vec::new());
         for (path, entry) in self.manifest.iter_entries() {
             match self.member_comes_back(views, path, entry) {
@@ -597,6 +598,7 @@ impl<'a> Making<'a> {
                 }
             }
             self.links(draft, false);
+            writes_own(draft, &crate::shut_out::for_a_plan(&self.root));
             writes_own(draft, &marker);
             claim.leads(asking, draft, &|index| {
                 index.records(self.name, CanonicalPath::of(&self.root), parent.clone());
@@ -1169,6 +1171,7 @@ pub(super) fn takes_up(
     };
     let own = (WorkweaveMarker::path_in(root), marker.text()?);
     let look = |claim: &IndexHeld, asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+        writes_own(draft, &crate::shut_out::for_a_plan(root));
         writes_own(draft, &own);
         claim.leads(asking, draft, &|index| {
             let parent = marker.parent().clone();

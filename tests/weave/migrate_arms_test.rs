@@ -325,7 +325,7 @@ fn an_operation_record_with_no_schema_prints_the_discard_line_and_the_verbs_refu
 /// record with none.
 #[test]
 fn an_operation_record_in_an_earlier_releases_schema_is_the_same_choice() {
-    for schema in [8, 9, 10] {
+    for schema in [8, 9, 10, 11] {
         let w = weave();
         let record = w.seat.join(".rwv-op");
         let held = old_record("1779769917405921588").replacen(
@@ -437,7 +437,7 @@ const STOPPED_LEASE_0_28_1: &str = r#"{
 fn a_land_rwv_0_28_1_left_stopped_is_the_same_choice_from_both_its_workspaces() {
     let w = weave();
     let record = w.seat.join(".rwv-op");
-    let lease = w.root.join(".rwv-op-lease");
+    let lease = w.root.join(common::SHUT_OUT);
     let spelled = |text: &str| {
         text.replace("SEAT", &common::json_escaped(&w.seat))
             .replace("ROOT", &common::json_escaped(&w.root))
@@ -479,10 +479,90 @@ fn a_land_rwv_0_28_1_left_stopped_is_the_same_choice_from_both_its_workspaces() 
     assert!(again.status.success(), "{}", said(&again));
 }
 
+/// Whether what stands where 0.28.4 looks for a lease makes it refuse there.
+fn shuts_out(workspace: &Path) -> bool {
+    std::fs::read_to_string(workspace.join(common::SHUT_OUT)).is_ok_and(|text| {
+        let held: serde_json::Value = serde_json::from_str(&text).unwrap();
+        held["schema"] == 2 && held["id"].is_string() && held["owner"].is_string()
+    })
+}
+
+fn is_let_in_again(workspace: &Path) {
+    std::fs::remove_file(workspace.join(common::SHUT_OUT)).unwrap();
+}
+
+#[test]
+fn a_migration_shuts_earlier_releases_out_of_every_workspace_and_names_where_it_cannot() {
+    let w = weave();
+    let all = [&w.root, &w.seat, &w.nested];
+    for workspace in all {
+        assert!(shuts_out(workspace), "{}", workspace.display());
+        is_let_in_again(workspace);
+    }
+    let gone = w.nested.with_file_name("elsewhere");
+    std::fs::rename(&w.nested, &gone).unwrap();
+    std::fs::write(w.seat.join(".rwv-op"), old_record("1779769917405921588")).unwrap();
+    flat_ledger_in(&w.seat);
+
+    let text = said(&migrate(&w.root));
+    assert!(shuts_out(&w.root) && !shuts_out(&w.seat), "{text}");
+    let line = |starts: &str, names: &Path| {
+        text.lines()
+            .any(|line| line.starts_with(starts) && common::names_path(line, names))
+    };
+    assert!(line("[left]", &w.nested), "{text}");
+    assert!(line("[withheld] rwv 0.28.4", &w.seat), "{text}");
+    let ledger = std::fs::read_to_string(project_of(&w.seat).join(".rwv-owned-digests"));
+    assert_eq!(ledger.unwrap(), FLAT_LEDGER, "its release can still end it");
+
+    std::fs::rename(&gone, &w.nested).unwrap();
+    std::fs::remove_file(w.seat.join(".rwv-op")).unwrap();
+    succeeded(migrate(&w.nested));
+    assert!(all.into_iter().all(|workspace| shuts_out(workspace)));
+    let again = said(&succeeded(migrate(&w.root)));
+    assert!(again.contains("nothing from an earlier release"), "{again}");
+}
+
+#[test]
+fn a_command_that_writes_shuts_earlier_releases_out_again_and_says_how_to_go_back() {
+    let w = weave();
+    is_let_in_again(&w.seat);
+
+    let read = said(&succeeded(rwv_at(&w.seat, &["status"])));
+    assert!(!shuts_out(&w.seat), "{read}");
+    let wrote = said(&succeeded(rwv_at(&w.seat, &["lock"])));
+    assert!(shuts_out(&w.seat), "{wrote}");
+    for told in [
+        "rwv 0.28.4 and earlier write nothing",
+        "To go back",
+        ".rwv-owned-digests",
+    ] {
+        assert!(wrote.contains(told), "{told}: {wrote}");
+    }
+    let again = said(&succeeded(rwv_at(&w.seat, &["lock"])));
+    assert!(!again.contains("0.28.4"), "{again}");
+}
+
+#[test]
+fn a_workspace_that_0_28_4_leased_is_held_until_its_operation_is_discarded() {
+    let w = weave();
+    let lease = w.nested.join(common::SHUT_OUT);
+    let spelled = STOPPED_LEASE_0_28_1.replace("SEAT", &common::json_escaped(&w.seat));
+    std::fs::write(&lease, &spelled).unwrap();
+
+    let refused = said(&rwv_at(&w.nested, &["lock"]));
+    assert!(refused.contains("unmigrated op-record-schema"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&lease).unwrap(), spelled);
+    succeeded(rwv_at(&w.nested, &["abort", "--discard-unreadable-record"]));
+    assert!(!lease.exists());
+    succeeded(rwv_at(&w.nested, &["lock"]));
+    assert!(shuts_out(&w.nested));
+}
+
 #[test]
 fn a_lease_with_no_schema_is_the_same_choice() {
     let w = weave();
-    let lease = w.nested.join(".rwv-op-lease");
+    let lease = w.nested.join(common::SHUT_OUT);
     std::fs::write(
         &lease,
         format!(
@@ -851,7 +931,7 @@ fn a_current_operation_withholds_every_arm_in_its_workspace_but_not_the_other_wo
     // The simplest hold this release reads: a lease whose owner record is
     // absent is a dead lease, which holds until `--fix` removes it.
     std::fs::write(
-        w.seat.join(".rwv-op-lease"),
+        w.seat.join(common::OP_LEASE),
         format!(
             "{{\"schema\": 1, \"id\": \"1779769917405921588\", \"owner\": \"{}\", \
               \"release\": \"{}\"}}",
@@ -1064,7 +1144,7 @@ fn the_line_that_ends_a_hold_in_an_inactive_projects_workspace_runs_verbatim() {
     ));
     let api_seat = w.root.parent().unwrap().join(".workweaves/api--aw");
     std::fs::write(
-        api_seat.join(".rwv-op-lease"),
+        api_seat.join(common::OP_LEASE),
         format!(
             "{{\"schema\": 1, \"id\": \"1779769917405921588\", \"owner\": \"{}\", \
               \"release\": \"{}\"}}",

@@ -2823,7 +2823,7 @@ impl Run<'_> {
                     .map_err(|e| io(&ledger, e))
             }
             Tamper::CorruptOpLease(at) => {
-                let lease = sb.place_root(at).join(".rwv-op-lease");
+                let lease = sb.place_root(at).join(crate::common::OP_LEASE);
                 if !lease.is_file() {
                     return Err(format!("{}: no lease", lease.display()));
                 }
@@ -3072,7 +3072,7 @@ impl Run<'_> {
         let sb = self.sandbox;
         let mut holds = String::new();
         let root = sb.place_root(at);
-        for file in [".rwv-op", ".rwv-op-lease"] {
+        for file in [".rwv-op", crate::common::OP_LEASE] {
             if let Ok(text) = std::fs::read_to_string(root.join(file)) {
                 holds.push_str(&format!("{file}: {text}\n"));
             }

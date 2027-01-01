@@ -116,7 +116,7 @@ fn owner_record_json(ws: &Path) -> String {
         "{{\"id\": \"planted-op-1234\", \"verb\": \"land\", \"history\": null, \
          \"project\": \"app\", \"source\": \"{ws}\", \"target\": \"{ws}\", \"retire\": false, \
          \"phase\": \"replay\", \
-         \"backends\": {{\"(project)\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 12, \"release\": \"0.0.0\", \"take_in\": null}}",
         ws = common::json_escaped(ws),
     )
 }
@@ -157,7 +157,7 @@ fn an_op_landing_after_the_check_does_not_stop_the_verb() {
         format!(
             "#!/bin/sh\n\
              {{ [ -e '{ws}/.rwv-op' ] && echo owner:present || echo owner:absent\n\
-             [ -e '{ws}/.rwv-op-lease' ] && echo lease:present || echo lease:absent\n\
+             [ -e '{ws}/.rwv-op-held' ] && echo lease:present || echo lease:absent\n\
              }} > '{held}'\n\
              cp '{record}' '{ws}/.rwv-op'\n\
              exec '{real}' \"$@\"\n",

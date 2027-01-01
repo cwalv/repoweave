@@ -36,7 +36,7 @@ fn a_cherry_pick_that_cannot_file_a_starting_state_does_not_start() {
     assert!(!project.join("notes.txt").exists());
     for workspace in [&seat, &ws] {
         assert!(!workspace.join(".rwv-op").exists());
-        assert!(!workspace.join(".rwv-op-lease").exists());
+        assert!(!workspace.join(common::OP_LEASE).exists());
     }
 
     common::git_in(&project, &["update-ref", "-d", "refs/rwv/pre-op"]);
