@@ -223,6 +223,35 @@ mod tests {
         }
     }
 
+    /// As a commit does of a text that is there, and as a look does that has the store for
+    /// its alternate.
+    #[test]
+    fn an_object_that_git_writes_again_changes_nothing_and_a_new_one_does() {
+        for store in ["deep/clone/.git", "bare", "jjs/.jj/repo/store/git"] {
+            for packed in [false, true] {
+                let (dir, at) = made();
+                git(&at, &["init", "-q", "--bare", "jjs/.jj/repo/store/git"]);
+                let store = at.join(store);
+                let writes = |text: &str| {
+                    let file = dir.path().join("text");
+                    std::fs::write(&file, text).unwrap();
+                    git(&store, &["hash-object", "-w", file.to_str().unwrap()]);
+                };
+                writes("there");
+                if packed {
+                    git(&store, &["repack", "-a", "-d", "-k", "-q"]);
+                }
+                let was = holds(&at, HeldBy::Repositories);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                writes("there");
+                let what = format!("{}, packed: {packed}", store.display());
+                assert!(still_holds(&at, &was, HeldBy::Repositories), "{what}");
+                writes("new");
+                assert!(!still_holds(&at, &was, HeldBy::Repositories), "{what}");
+            }
+        }
+    }
+
     #[test]
     fn what_is_no_mere_folder_is_refused_by_name() {
         let (_dir, at) = made();

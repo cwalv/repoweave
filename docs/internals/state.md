@@ -110,8 +110,10 @@ A file that only rwv writes (`OwnFile` in
 moment; any other changes by two moves, and between them its name is empty.
 
 What in a clone or a checkout counts as worked in is every file by its place, length
-and time, and what the index lists (`AllInIt` in `src/vcs/clone_at.rs`). Three things
-don't count: when the index was written, for whoever asks git how the files stand has
+and time, and what the index lists (`AllInIt` in `src/vcs/clone_at.rs`). An object in a
+store, loose or in a pack, counts by its name alone: git gives one that's there a new time
+whenever it's to write the same again, as rwv's own look at a clone of jj's has it do. Three
+things don't count: when the index was written, for whoever asks git how the files stand has
 it written anew; `FETCH_HEAD`, for a fetch in the background writes it; and what git
 ignores under a name that an enabled integration declares as its tool's output, but
 for a repository in it. Of a folder at a root either everything in it counts or only

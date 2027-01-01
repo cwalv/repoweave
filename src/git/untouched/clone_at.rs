@@ -614,8 +614,33 @@ fn has_another(folder: &Path, names: &[std::fs::DirEntry], part: &Part<'_>, bare
     has_files && nested::holds_a_repository(folder) || bare && has("HEAD") && is_a_store(folder)
 }
 
+/// Whether `folder` is one in which a store keeps its objects.
+fn holds_objects(folder: &Path) -> bool {
+    let objects = folder.parent();
+    let objects = objects.filter(|at| at.file_name().is_some_and(|name| name == "objects"));
+    objects.and_then(Path::parent).is_some_and(is_a_store)
+}
+
+/// Whether what the file `at` has in it is what it's called, in a folder that
+/// [`holds_objects`]. Git gives such a one a new time when it's to write it again.
+fn is_called_by_what_it_has(at: &Path) -> bool {
+    let names = at.parent().and_then(Path::file_name).zip(at.file_name());
+    let names = names.and_then(|(folder, name)| folder.to_str().zip(name.to_str()));
+    let Some((folder, name)) = names else {
+        return false;
+    };
+    let is_hex = |digit: u8| matches!(digit, b'0'..=b'9' | b'a'..=b'f');
+    let is_id = |text: &str| [40, 64].contains(&text.len()) && text.bytes().all(is_hex);
+    let of_pack = name.strip_prefix("pack-").and_then(|it| it.split_once('.'));
+    match (folder, of_pack) {
+        ("pack", Some((id, "pack" | "idx" | "rev"))) => is_id(id),
+        _ => folder.len() == 2 && is_id(&format!("{folder}{name}")),
+    }
+}
+
 /// Look at every name below a folder, no link followed. What tells one state
-/// from another is where each file is, how long it is and when it was written.
+/// from another is where each file is, how long it is and when it was written, and
+/// of an object in a store that it's there.
 fn walk(telling: &mut Telling, part: &Part<'_>) -> Result<Walked, VcsError> {
     let stays = |why: String| Ok(Walked::Stays(why));
     let (root, store) = (part.root, part.store);
@@ -641,6 +666,7 @@ fn walk(telling: &mut Telling, part: &Part<'_>) -> Result<Walked, VcsError> {
             }
             continue;
         }
+        let holds_objects = holds_objects(&folder);
         for entry in entries {
             let at = entry.path();
             let tells = match (part.told)(&at) {
@@ -691,19 +717,28 @@ fn walk(telling: &mut Telling, part: &Part<'_>) -> Result<Walked, VcsError> {
             }
             if tells == Tells::All {
                 let name = at.strip_prefix(root).unwrap_or(&at);
-                line_of(&mut telling.files, &at, name, &meta)?;
+                if holds_objects && meta.is_file() && is_called_by_what_it_has(&at) {
+                    name_of(&mut telling.files, name);
+                    telling.files.update(b"object");
+                } else {
+                    line_of(&mut telling.files, &at, name, &meta)?;
+                }
             }
         }
     }
     Ok(Walked::All(telling.told()))
 }
 
-/// A folder is told by its name alone: what comes and goes in it touches its
-/// own time.
-fn line_of(all: &mut Sha256, at: &Path, name: &Path, meta: &Metadata) -> Result<(), VcsError> {
+fn name_of(all: &mut Sha256, name: &Path) {
     let text = name.as_os_str().as_encoded_bytes();
     all.update((text.len() as u64).to_le_bytes());
     all.update(text);
+}
+
+/// A folder is told by its name alone: what comes and goes in it touches its
+/// own time.
+fn line_of(all: &mut Sha256, at: &Path, name: &Path, meta: &Metadata) -> Result<(), VcsError> {
+    name_of(all, name);
     if meta.is_dir() {
         all.update(b"folder");
     } else if meta.is_symlink() {
