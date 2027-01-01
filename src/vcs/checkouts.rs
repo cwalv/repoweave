@@ -547,6 +547,18 @@ pub trait WritesCheckouts: ReadsCheckouts + MakesCommits + super::WritesWholeChe
         laid: &Path,
     ) -> Result<String, VcsError>;
 
+    /// Have `index`, a copy of that of the checkout at `at`, hold what a commit `has`
+    /// for each path that it holds just as the second of `sides` and not as the first,
+    /// where the commit doesn't. Which those were.
+    fn give_back(
+        &self,
+        by: &Numbered,
+        at: &CheckoutAt,
+        index: &Path,
+        sides: &[Places; 2],
+        has: &Paths,
+    ) -> Result<Vec<TreePath>, VcsError>;
+
     /// Bring `paths` into `index`, a copy of that of the checkout at `at`. All
     /// else in it stays, and so does what the person had marked.
     fn note_in(

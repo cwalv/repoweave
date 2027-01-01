@@ -123,7 +123,13 @@ impl Run<'_, '_> {
             () if is_on(&it.to) => Stands::To {
                 ours: logged == Logged::Last,
             },
-            () if is_on(&it.from) => Stands::From,
+            () if is_on(&it.from) => match now {
+                Some(now) if now.commit != it.from.commit => Stands::Theirs(format!(
+                    "somebody has brought it to {} since",
+                    now.commit.short()
+                )),
+                _ => Stands::From,
+            },
             () => Stands::Theirs(match now {
                 Some(now) => format!("somebody has it on {} now", said(&now)),
                 None => "somebody has it on a branch that isn't there".to_owned(),
@@ -271,7 +277,10 @@ impl Turning<'_> {
     }
 }
 
-fn head_now(untouched: &dyn Untouched, at: &CheckoutAt) -> Result<Option<OnCommit>, String> {
+pub(super) fn head_now(
+    untouched: &dyn Untouched,
+    at: &CheckoutAt,
+) -> Result<Option<OnCommit>, String> {
     let head = untouched.head_in(&at.0);
     let (branch, commit) = head.map_err(|e| format!("{e:#}"))?;
     Ok(commit.map(|commit| OnCommit { branch, commit }))

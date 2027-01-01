@@ -554,6 +554,41 @@ impl WritesCheckouts for GitVcs {
         mark_left_out(&at.0, left_out.map(|(path, _)| path), index)
     }
 
+    fn give_back(
+        &self,
+        by: &Numbered,
+        at: &CheckoutAt,
+        index: &Path,
+        [from, to]: &[Places; 2],
+        has: &Paths,
+    ) -> Result<Vec<TreePath>, VcsError> {
+        let noted = entries_in(&at.0, Some(index))?;
+        let mut back = Places::new();
+        for (path, ours) in to {
+            let (ours, before) = (ours.index(), from.get(path));
+            let holds = noted.get(path);
+            let in_conflict = holds.is_some_and(|it| it.stages.is_some());
+            let holds = holds.and_then(|it| it.entry.as_ref().or(it.left_out.as_ref()));
+            let is_to_be = has.get(path).and_then(Option::as_ref);
+            if in_conflict
+                || holds != ours
+                || is_to_be == ours
+                || before.is_some_and(|before| before.index() == ours)
+            {
+                continue;
+            }
+            back.insert(
+                path.clone(),
+                match (before, is_to_be) {
+                    (Some(Place::LeftOut(_)), Some(is)) => Place::LeftOut(is.clone()),
+                    _ => Place::Committed(is_to_be.cloned()),
+                },
+            );
+        }
+        self.note_in(by, at, &back, index)?;
+        Ok(back.into_keys().collect())
+    }
+
     fn refresh(&self, _: &Numbered, at: &CheckoutAt, index: &Path) -> Result<(), VcsError> {
         // One whose filter fails here stays unknown to the index, and its file
         // is no other for that.

@@ -19,6 +19,7 @@ mod tests {
     mod bytes;
     mod clones;
     mod comes_alone;
+    mod committed_since;
     mod drifted;
     mod filters;
     mod folders;

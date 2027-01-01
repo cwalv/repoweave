@@ -37,6 +37,7 @@ mod part;
 mod records;
 #[cfg(test)]
 mod root_goes;
+mod since;
 mod starts;
 pub(crate) mod stopped;
 
@@ -81,6 +82,7 @@ use linked::linked_of;
 use making::Made;
 use part::Whole;
 use serde::{Deserialize, Serialize};
+use since::Since;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -373,6 +375,7 @@ struct Steps {
     refs: Vec<Together>,
     turns: Vec<Turn>,
     stops: Vec<(usize, OfStop)>,
+    since: BTreeMap<CheckoutAt, Since>,
     /// The checkouts these make, take away or have on something else. Before and
     /// after its move a ref may be in use there.
     linked: BTreeSet<CheckoutAt>,
@@ -2192,6 +2195,10 @@ impl Run<'_, '_> {
             .zip(&standing)
             .any(|(piece, stands)| piece.decides() && stands.moved_by_us());
         let to_turn = heads::to_turn(pieces, &standing);
+        let mut since = match way {
+            Way::Back => self.written_since(pieces, &standing)?,
+            Way::On | Way::Neither => BTreeMap::new(),
+        };
         let mut steps = Steps {
             refs_moved: moved,
             ..Steps::default()
@@ -2200,6 +2207,21 @@ impl Run<'_, '_> {
             let is_ref = piece.leads().is_some();
             // Its HEAD is not to go without it.
             let waits = matches!(piece, Piece::Index(it) if to_turn.contains(it.checkout()));
+            match (piece, &stands) {
+                (Piece::Index(it), _) if since.contains_key(it.checkout()) => continue,
+                (Piece::Path(it), Stands::To { ours: true }) => {
+                    let since = since.get(&it.at.checkout);
+                    if since.is_some_and(|since| since.took_in(&it.at.path)) {
+                        continue;
+                    }
+                }
+                (Piece::Path(it), Stands::Between) => {
+                    if let Some(since) = since.get_mut(&it.at.checkout) {
+                        since.comes_back(&it.at.path);
+                    }
+                }
+                _ => {}
+            }
             match (way, stands) {
                 (Way::Neither, _) => continue,
                 (Way::Back, Stands::To { ours: true } | Stands::Between)
@@ -2260,6 +2282,7 @@ impl Run<'_, '_> {
         if way == Way::Back {
             steps.files.reverse();
         }
+        steps.since = since;
         for piece in pieces {
             let Piece::Linked(it) = piece else { continue };
             steps.linked.insert(it.sides.at.clone());
@@ -2329,6 +2352,7 @@ impl Run<'_, '_> {
                     told[*n] = back.map_or_else(Became::Left, |()| Became::Written);
                 }
                 self.take_parts_back(&id, &steps.parts, told);
+                self.settle_since(steps.since, &doing.entry, told);
                 Ok(())
             }
         }

@@ -14,7 +14,7 @@ use super::{disk, Laid, Run, Stands};
 use crate::parallel;
 use crate::plan::OfCheckout;
 use crate::tree_path::{NoSuchName, TreePath};
-use crate::vcs::{Files, Place, VcsError, WriteBit};
+use crate::vcs::{Files, Paths, Place, VcsError, WriteBit};
 use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -116,6 +116,46 @@ impl OfIndex {
             true => file.put(by, &old),
             false => Err(format!("what stood isn't at {}", old.display())),
         }
+    }
+
+    /// Have an index that somebody may have written hold nothing of this run's that the
+    /// commit beside it, which `has` the paths so, hasn't. Which those were.
+    pub(super) fn gives_back(
+        &self,
+        run: &Run<'_, '_>,
+        id: &str,
+        has: &Paths,
+    ) -> Result<Vec<TreePath>, String> {
+        let (file, files) = (self.file(id), run.writer.files);
+        let said = |e: VcsError| format!("{e:#}");
+        file.lock(&run.effects)?;
+        let stood = Seen::at(&self.index)?;
+        let made = self.lies(self.aside(id).texts_before());
+        run.clear_if_there(&disk::with_end(&made, ".lock"))
+            .map_err(|e| format!("{e:#}"))?;
+        run.effects
+            .make("copy the index", |by| disk::keep(by, &self.index, &made))
+            .map_err(|e| format!("{e:#}"))?;
+        let ours = [0, 1].map(|n| self.of.side(n));
+        let given = run.effects.make("take the run's texts out of it", |by| {
+            files.give_back(by, &self.of.at, &made, &ours, has)
+        });
+        let given = given.map_err(said)?;
+        if given.is_empty() {
+            return Ok(given);
+        }
+        let refreshed = run.effects.make("have it know the files", |by| {
+            files.refresh(by, &self.of.at, &made)
+        });
+        refreshed.map_err(said)?;
+        match Seen::at(&self.index)? == stood {
+            true => file.put(&run.effects, &made).map(|()| given),
+            false => Err("it was changed in between".to_owned()),
+        }
+    }
+
+    pub(super) fn of(&self) -> &OfCheckout {
+        &self.of
     }
 
     pub(super) fn checkout(&self) -> &CheckoutAt {
