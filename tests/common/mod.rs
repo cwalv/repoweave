@@ -640,7 +640,7 @@ pub fn git() -> Command {
 /// `PATH` with the directory of the `rwv` under test first, so a merge a test
 /// runs with git finds this build's `rwv` for the lock merge driver, never an
 /// installed one.
-pub fn path_finding_this_rwv() -> std::ffi::OsString {
+fn path_finding_this_rwv() -> std::ffi::OsString {
     let built = std::path::Path::new(env!("CARGO_BIN_EXE_rwv"))
         .parent()
         .expect("the binary sits in a directory")

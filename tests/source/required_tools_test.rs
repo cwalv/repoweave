@@ -56,7 +56,7 @@ fn test_sources() -> Vec<(String, String)> {
 #[test]
 fn every_program_a_test_starts_by_name_is_listed() {
     let spawn = Regex::new(
-        r#"(?:cleared_env::command|Command::new|skip_without_tool|resolve_tool_or_skip)\(\s*"([A-Za-z0-9_.+-]+)""#,
+        r#"(?:cleared_env::command_on\([^"]*|(?:cleared_env::command|Command::new|skip_without_tool|resolve_tool_or_skip)\(\s*)"([A-Za-z0-9_.+-]+)""#,
     )
     .unwrap();
     let sources = test_sources();

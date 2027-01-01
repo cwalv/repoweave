@@ -23,7 +23,7 @@
 //!
 //! The second scan holds that such a command starts its program by path, never
 //! by a bare name (`tests/common/by_path.rs` says why), and that it starts the
-//! one its own `PATH` has: `Command::new("name")` is never written, and a
+//! one its own `PATH` has: `Command::new` is never given one, and a
 //! `PATH` set on a command the helpers made for a name goes to `command_on`.
 //! It reads the command's statement and, for one bound by `let`, each later
 //! statement of its block that names it. It does not see a name held in a
@@ -34,7 +34,11 @@ use crate::common::cleared_env;
 use crate::common::src_scan;
 use std::path::{Path, PathBuf};
 
-const OWNERS: [&str; 2] = ["tests/common/cleared_env.rs", "src/test_env.rs"];
+const OWNERS: [&str; 3] = [
+    "tests/common/by_path.rs",
+    "tests/common/cleared_env.rs",
+    "src/test_env.rs",
+];
 const CLEARING: [&str; 3] = ["env_clear", "cleared_env::", "test_env::"];
 const STATEMENT_WINDOW: usize = 40;
 
@@ -232,9 +236,10 @@ fn started_by_name(lines: &[&str]) -> Vec<usize> {
             .unwrap_or(code.len());
         let moved = statement.clone().any(|j| j < block_end && sets_path(j))
             || bound(&code[start]).is_some_and(|name| {
-                (end + 1..block_end)
-                    .filter(|&j| sets_path(j))
-                    .any(|j| has_word(&code[statement_around(&code, j)].join("\n"), name))
+                (end + 1..block_end).filter(|&j| sets_path(j)).any(|j| {
+                    let (from, to) = statement_around(&code, j).into_inner();
+                    has_word(&code[from..block_end.min(to + 1)].join("\n"), name)
+                })
             });
         if moved {
             found.push(i + 1);
@@ -372,10 +377,8 @@ fn a_program_is_started_by_the_path_its_own_path_has_for_it() {
         named(&cleared_env::command("/bin/sh")),
         Path::new("/bin/sh")
     );
-    assert_eq!(
-        named(&cleared_env::command("rwv-none")),
-        Path::new("rwv-none")
-    );
+    let nowhere = "rwv-none";
+    assert_eq!(named(&cleared_env::command(nowhere)), Path::new(nowhere));
 
     let dir = crate::common::tempdir().unwrap();
     let own = dir.path().join("git");
