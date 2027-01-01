@@ -410,6 +410,48 @@ fn an_unchanged_owned_role_makes_a_shared_read_only_file_a_private_writable_copy
     );
 }
 
+/// A member whose tracked files are all of one write bit but one.
+#[cfg(unix)]
+fn with_one_file_the_other_way(beta: &Path, others_read_only: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let files = tracked_regular_files(beta);
+    let (one, others) = files.split_first().unwrap();
+    assert!(!others.is_empty(), "fixture: a member of two files or more");
+    let mode = |read_only: bool| std::fs::Permissions::from_mode(if read_only { 0o444 } else { 0o644 });
+    std::fs::set_permissions(one, mode(!others_read_only)).unwrap();
+    for file in others {
+        std::fs::set_permissions(file, mode(others_read_only)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn files_that_already_hold_the_role_are_no_part_of_the_work_left() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let beta = weave.ws.join(&weave.beta);
+    with_one_file_the_other_way(&beta, true);
+
+    let out = succeed(&["member", "set-role", &weave.beta, "owned"], &weave.ws);
+
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    assert_writable(&beta, "after the role");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("warning"));
+
+    let toml = weave.project_dir(&weave.ws).join("rwv.toml");
+    let edited = std::fs::read_to_string(&toml).unwrap();
+    let (head, tail) = edited.split_at(edited.find(&weave.beta).unwrap());
+    let tail = tail.replacen("role = \"owned\"", "role = \"reference\"", 1);
+    std::fs::write(&toml, format!("{head}{tail}")).unwrap();
+    with_one_file_the_other_way(&beta, false);
+
+    let out = succeed(&["member", "set-role", &weave.beta, "reference"], &weave.ws);
+
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    assert_read_only(&beta, "after the role");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("warning"));
+}
+
 #[test]
 fn a_change_the_regeneration_refuses_leaves_the_member_as_it_was() {
     let tmp = common::tempdir().unwrap();
