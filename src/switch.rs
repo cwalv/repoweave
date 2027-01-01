@@ -949,9 +949,13 @@ fn report_names(
         project_vcs(),
         None,
     )];
-    for (path, entry) in manifest.iter_entries() {
-        let member_dir = ctx.active_path().join(path.as_path());
-        let member_vcs = vcs_for(entry.vcs_type);
+    let root = ctx.active_path();
+    let members: Vec<_> = manifest
+        .iter_entries()
+        .map(|(path, entry)| (vcs_for(entry.vcs_type), root.join(path.as_path())))
+        .collect();
+    views.read_ahead(&members);
+    for ((path, _), (member_vcs, member_dir)) in manifest.iter_entries().zip(members) {
         if !views.handle(member_vcs.as_ref(), &member_dir).is_ok() {
             continue;
         }

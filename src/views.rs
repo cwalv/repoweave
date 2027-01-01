@@ -91,6 +91,29 @@ impl Views {
         }
     }
 
+    /// Read the stores of the checkouts at `dirs` side by side, each that isn't held
+    /// yet. What can't be read is an error of whoever asks for it.
+    pub(crate) fn read_ahead(&self, dirs: &[(Box<dyn Vcs>, PathBuf)]) {
+        let jobs = crate::parallel::resolve_jobs(None);
+        let read = crate::parallel::run_in_parallel(dirs, jobs, |_, (vcs, dir)| {
+            let views = self.beside();
+            if views.handle(vcs.as_ref(), dir).is_ok() {
+                let _ = views.store(vcs.as_ref(), dir);
+            }
+            views.held.into_inner().unwrap_or_else(|e| e.into_inner())
+        });
+        let mut held = self.lock();
+        for read in read {
+            for (at, checkout) in read.checkouts {
+                held.checkouts.entry(at).or_insert(checkout);
+            }
+            for (id, store) in read.stores {
+                held.stores.entry(id).or_insert(store);
+            }
+            held.store_of.extend(read.store_of);
+        }
+    }
+
     /// From here on the views run steps of the operation `op`, whose writes
     /// carry its key.
     pub fn enter_operation(&self, op: crate::op_state::OpId) {
