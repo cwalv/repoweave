@@ -5060,7 +5060,8 @@ pub fn set_branch_new() -> Scenario {
                     at: a(),
                     repo: Repo::Lib,
                 })
-                .claim(Claim::OutputContains("Committed rwv.toml, rwv.lock")),
+                .claim(Claim::OutputLine("Committed rwv.toml")),
+            Step::git(&a(), Repo::Proj, &["diff", "--exit-code", "HEAD"]).expect(Exit::Succeeds),
             Step::rwv(
                 &a(),
                 &[
