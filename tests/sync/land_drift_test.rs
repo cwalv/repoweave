@@ -1787,7 +1787,7 @@ fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left()
     );
     let seen = left;
     assert!(!seen.is_empty(), "the second verb holds its own owner file");
-    let beside = common::cli::run(&["member", "set-url", LIB, &url("beside")], &f.ww);
+    let beside = common::cli::run(&["member", "set-url", LIB, &url("beside")], &f.primary);
     assert!(
         beside.status.success(),
         "{}",

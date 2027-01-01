@@ -10,6 +10,8 @@ use std::process::Output;
 use std::time::{Duration, Instant};
 
 use crate::common;
+#[cfg(unix)]
+use common::keyless::commit_begun_by_an_earlier_release;
 use common::keyless::commit_left_by_an_earlier_release;
 
 const PROJECT: &str = "app";
@@ -50,11 +52,15 @@ impl Weave {
         common::git_in(&lib, &["commit", "-q", "-m", "more"]);
     }
 
-    /// A commit of `rwv.toml` that an earlier release was killed in, once marked.
-    fn left_killed(&self) {
+    fn edits_the_manifest(&self) {
         let manifest = self.project().join("rwv.toml");
         let text = std::fs::read_to_string(&manifest).unwrap();
         std::fs::write(&manifest, text + "# set\n").unwrap();
+    }
+
+    /// A commit of `rwv.toml` that an earlier release was killed in, once marked.
+    fn left_killed(&self) {
+        self.edits_the_manifest();
         commit_left_by_an_earlier_release(&self.project(), "commit-marked");
     }
 
@@ -252,11 +258,18 @@ fn an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interr
     assert_eq!(common::git_in(w.project(), &["status", "--porcelain"]), "");
 }
 
-/// `rwv doctor --fix` killed while the git it leads runs a pre-commit hook.
-/// The hook then writes to its standard output and error, as hooks do, and
-/// waits on the FIFO this returns; writing a line to it lets git end.
+/// A pre-commit hook that writes to its standard output and error, as hooks do, once
+/// a line comes to `say`, and waits for one to `go`.
 #[cfg(unix)]
-fn kill_while_git_runs(w: &Weave) -> PathBuf {
+struct Waits {
+    started: PathBuf,
+    say: PathBuf,
+    said: PathBuf,
+    go: PathBuf,
+}
+
+#[cfg(unix)]
+fn a_hook_waits(w: &Weave) -> Waits {
     let started = w.scratch.join("hook-started");
     let say = w.scratch.join("hook-say");
     let said = w.scratch.join("hook-said");
@@ -278,6 +291,59 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
             go.display()
         ),
     );
+    Waits {
+        started,
+        say,
+        said,
+        go,
+    }
+}
+
+#[cfg(unix)]
+fn until_the_hook_runs(process: &mut std::process::Child, hook: &Waits) {
+    common::waiting::wait_until_ready(
+        process,
+        Duration::from_secs(60),
+        "the hook ran",
+        || hook.started.exists(),
+        common::waiting::piped_output,
+    );
+}
+
+/// The git that an earlier release led as it commits `rwv.toml`, in the hook still
+/// once that rwv was killed. A line to the FIFO this returns lets git end.
+#[cfg(unix)]
+fn git_runs_on(w: &Weave) -> PathBuf {
+    use std::os::unix::process::CommandExt;
+    let hook = a_hook_waits(w);
+    w.edits_the_manifest();
+    common::git_in(w.project(), &["add", "-u"]);
+    let index = w.scratch.join("index");
+    std::fs::copy(w.project().join(".git").join("index"), &index).unwrap();
+    let mut git = common::git()
+        .args(["commit", "-q", "-m", "a setting"])
+        .current_dir(w.project())
+        .env("GIT_INDEX_FILE", &index)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    until_the_hook_runs(&mut git, &hook);
+    commit_begun_by_an_earlier_release(&w.project(), Some(git.id()));
+    std::fs::write(&hook.say, "say\n").unwrap();
+    std::thread::spawn(move || git.wait());
+    hook.go
+}
+
+/// The git that `rwv doctor --fix` leads as it commits goes on once that rwv is
+/// killed, though its hook writes to a pipe nobody reads any more, and ends the commit.
+#[cfg(unix)]
+#[test]
+fn the_git_of_a_killed_rwv_ends_its_commit() {
+    let w = weave();
+    let hook = a_hook_waits(&w);
     let mut rwv = w
         .declares_the_driver()
         .stdin(std::process::Stdio::null())
@@ -285,25 +351,22 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    common::waiting::wait_until_ready(
-        &mut rwv,
-        Duration::from_secs(60),
-        "the hook ran",
-        || started.exists(),
-        common::waiting::piped_output,
-    );
+    let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
+    until_the_hook_runs(&mut rwv, &hook);
     rwv.kill().unwrap();
     rwv.wait().unwrap();
-    std::fs::write(&say, "say\n").unwrap();
-    while !said.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "the hook did not outlive its own output once rwv was gone"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    go
+    std::fs::write(&hook.say, "say\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let until = |is_so: &dyn Fn() -> bool, what: &str| {
+        while !is_so() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until(&|| hook.said.exists(), "the hook did not outlive its rwv");
+    std::fs::write(&hook.go, "go\n").unwrap();
+    let has_moved = || common::git_in(w.project(), &["rev-parse", "HEAD"]) != head;
+    until(&has_moved, "git did not end the commit");
 }
 
 /// The rwv a commit runs under killed while git runs, held in a hook: busy
@@ -313,7 +376,7 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
 #[test]
 fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after() {
     let w = weave();
-    let go = kill_while_git_runs(&w);
+    let go = git_runs_on(&w);
     let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
 
     let doctor = said(&w.run(&["doctor"]));
@@ -629,7 +692,7 @@ fn a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy() {
         .to_owned();
     w.member_moves();
     std::fs::remove_file(w.scratch.join("pause")).ok();
-    let go = kill_while_git_runs(&w);
+    let go = git_runs_on(&w);
     let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
     let standing = common::git_in(w.project(), &["status", "--porcelain"]);
     let project = format!("projects/{PROJECT}");

@@ -37,7 +37,7 @@ pub fn left_by_an_earlier_release(repo: &Path, point: &str, to: &str) {
             vec!["checkout", "-q", "--detach", &to_commit],
         ),
     };
-    leaves_marker(repo, operation, &from, body);
+    leaves_marker(repo, operation, &from, body, None);
     if moves == "moved" {
         git_in(repo, &git);
     }
@@ -46,17 +46,31 @@ pub fn left_by_an_earlier_release(repo: &Path, point: &str, to: &str) {
 /// Leave at `repo` what an earlier release does that is killed at `point` as it
 /// commits the tracked files that have an edit: `commit-marked`, or `commit-made`.
 pub fn commit_left_by_an_earlier_release(repo: &Path, point: &str) {
-    let parent = git_in(repo, &["rev-parse", "HEAD"]);
-    git_in(repo, &["add", "-u"]);
-    let (tree, message) = (git_in(repo, &["write-tree"]), "a setting");
-    let body = serde_json::json!({ "parent": parent, "tree": tree, "message": message });
-    leaves_marker(repo, "commit", &parent, body);
+    commit_begun_by_an_earlier_release(repo, None);
     if point == "commit-made" {
-        git_in(repo, &["commit", "-q", "-m", message]);
+        git_in(repo, &["commit", "-q", "-m", A_SETTING]);
     }
 }
 
-fn leaves_marker(repo: &Path, operation: &str, from: &str, body: serde_json::Value) {
+const A_SETTING: &str = "a setting";
+
+/// As [`commit_left_by_an_earlier_release`], where the process `git` that makes the
+/// commit, which leads a group of its own, goes on.
+pub fn commit_begun_by_an_earlier_release(repo: &Path, git: Option<u32>) {
+    let parent = git_in(repo, &["rev-parse", "HEAD"]);
+    git_in(repo, &["add", "-u"]);
+    let tree = git_in(repo, &["write-tree"]);
+    let body = serde_json::json!({ "parent": parent, "tree": tree, "message": A_SETTING });
+    leaves_marker(repo, "commit", &parent, body, git);
+}
+
+fn leaves_marker(
+    repo: &Path,
+    operation: &str,
+    from: &str,
+    body: serde_json::Value,
+    group: Option<u32>,
+) {
     let on = super::checkout_ref(repo);
     let mut ended = super::git().arg("--version").spawn().unwrap();
     ended.wait().unwrap();
@@ -69,11 +83,12 @@ fn leaves_marker(repo: &Path, operation: &str, from: &str, body: serde_json::Val
         "intent": { operation: body },
         "phase": 0,
         "progress": null,
-        "group": null,
+        "group": group,
         "group_born": null,
         "recovering": null,
         "failed": null,
     });
+    std::fs::write(marker(repo).with_file_name("rwv-hold"), "").unwrap();
     std::fs::write(marker(repo), text.to_string()).unwrap();
 }
 

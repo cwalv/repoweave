@@ -208,6 +208,7 @@ fn the_projects_remote_keeps_its_url_where_the_place_is_spelled_otherwise() {
 #[test]
 fn a_password_in_a_url_is_in_the_files_as_typed_and_in_nothing_that_is_said() {
     let weave = Weave::new();
+    weave.done(&["update"]);
 
     let said = weave.set(SECRET) + &weave.done(&["update"]);
 
