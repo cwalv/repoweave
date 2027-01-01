@@ -224,8 +224,9 @@ struct Read {
     bits: BTreeMap<CheckoutAt, Result<Bits, String>>,
     linked: BTreeMap<(CheckoutAt, StoreAt, BTreeSet<String>), Result<AtCheckout, String>>,
     kept: BTreeMap<CheckoutAt, Result<Option<String>, String>>,
-    /// Each with its answer, of what has no place of its own here.
-    others: Vec<Relied>,
+    left_out: BTreeMap<(CheckoutAt, BTreeSet<TreePath>), Result<BTreeSet<TreePath>, String>>,
+    outside: BTreeMap<CheckoutAt, Result<BTreeMap<TreePath, Tracked>, String>>,
+    lacks: BTreeMap<(StoreAt, Wanted), Result<Lacks, String>>,
     midst: BTreeMap<(CheckoutAt, Looks), Result<Midst, String>>,
     submodules: BTreeMap<(CheckoutAt, TreePath), (Option<Tracked>, SubmoduleAt)>,
     /// What the plans before bring paths to.
@@ -259,7 +260,9 @@ impl Read {
             bits,
             linked,
             kept,
-            others,
+            left_out,
+            outside,
+            lacks,
             midst,
             submodules,
             brought: _,
@@ -283,11 +286,9 @@ impl Read {
         self.bits.extend(bits);
         self.linked.extend(linked);
         self.kept.extend(kept);
-        for relied in others {
-            if !self.others.contains(&relied) {
-                self.others.push(relied);
-            }
-        }
+        self.left_out.extend(left_out);
+        self.outside.extend(outside);
+        self.lacks.extend(lacks);
         self.midst.extend(midst);
         self.submodules.extend(submodules);
     }
@@ -681,26 +682,6 @@ impl<'w> Snapshot<'w> {
         read.stood.insert(at.clone(), Arc::new((asked, stand)));
     }
 
-    /// The answer that `of` finds in what was asked, or else what `read` answers.
-    fn known_or<T: Clone>(
-        &self,
-        of: impl Fn(&Relied) -> Option<&Answer<T>>,
-        read: impl FnOnce() -> Result<T, String>,
-    ) -> Result<T, String> {
-        let known = self.read.borrow().others.iter().find_map(of).cloned();
-        known.map_or_else(read, |Answer(known)| known)
-    }
-
-    /// Have `relied` for [`known_or`](Self::known_or) from then on.
-    fn keep_and_note(&self, relied: Relied) {
-        let mut read = self.read.borrow_mut();
-        if !read.others.contains(&relied) {
-            read.others.push(relied.clone());
-        }
-        drop(read);
-        self.note(relied);
-    }
-
     /// Those of `paths` that the checkout at `at` leaves out by its rules.
     pub(super) fn left_out(
         &self,
@@ -708,20 +689,18 @@ impl<'w> Snapshot<'w> {
         store: &StoreAt,
         paths: BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, Unread> {
-        let left_out = self.known_or(
-            |relied| match relied {
-                Relied::LeftOut(of, _, of_them, answer) => {
-                    (of == at && *of_them == paths).then_some(answer)
-                }
-                _ => None,
-            },
-            || {
-                let left_out = self.sources.files.left_out(at, &paths);
-                left_out.map_err(|e| format!("{e:#}"))
-            },
-        );
+        let of = (at.clone(), paths);
+        let known = self.read.borrow().left_out.get(&of).cloned();
+        let read = || {
+            let left_out = self.sources.files.left_out(at, &of.1);
+            left_out.map_err(|e| format!("{e:#}"))
+        };
+        let left_out = known.unwrap_or_else(read);
+        let mut kept = self.read.borrow_mut();
+        kept.left_out.insert(of.clone(), left_out.clone());
+        drop(kept);
         let answer = Answer(left_out.clone());
-        self.keep_and_note(Relied::LeftOut(at.clone(), store.clone(), paths, answer));
+        self.note(Relied::LeftOut(of.0, store.clone(), of.1, answer));
         left_out.map_err(|why| unread::<Stood>(at, WhyUnread::CouldNotRead(why)))
     }
 
@@ -737,18 +716,17 @@ impl<'w> Snapshot<'w> {
         at: &CheckoutAt,
         store: &StoreAt,
     ) -> Result<BTreeMap<TreePath, Tracked>, Unread> {
-        let stand = self.known_or(
-            |relied| match relied {
-                Relied::Outside(of, _, answer) => (of == at).then_some(answer),
-                _ => None,
-            },
-            || {
-                let stand = self.sources.files.stand_outside(at);
-                stand.map_err(|e| format!("{e:#}"))
-            },
-        );
+        let known = self.read.borrow().outside.get(at).cloned();
+        let read = || {
+            let stand = self.sources.files.stand_outside(at);
+            stand.map_err(|e| format!("{e:#}"))
+        };
+        let stand = known.unwrap_or_else(read);
+        let mut kept = self.read.borrow_mut();
+        kept.outside.insert(at.clone(), stand.clone());
+        drop(kept);
         let answer = Answer(stand.clone());
-        self.keep_and_note(Relied::Outside(at.clone(), store.clone(), answer));
+        self.note(Relied::Outside(at.clone(), store.clone(), answer));
         stand.map_err(|why| unread::<Stood>(at, WhyUnread::CouldNotRead(why)))
     }
 
@@ -949,20 +927,17 @@ impl<'w> Snapshot<'w> {
         if !is_partial {
             return Ok(Lacks::new());
         }
-        let lacks = self.known_or(
-            |relied| match relied {
-                Relied::Texts(of, of_them, answer) => {
-                    (of == store && of_them == wanted).then_some(answer)
-                }
-                _ => None,
-            },
-            || {
-                let lacks = files.lacks_for(store, wanted);
-                lacks.map_err(|e| why_unread(&self.cannot_list(store, &wanted.sides(), &e)))
-            },
-        );
-        let answer = Answer(lacks.clone());
-        self.keep_and_note(Relied::Texts(store.clone(), wanted.clone(), answer));
+        let of = (store.clone(), wanted.clone());
+        let known = self.read.borrow().lacks.get(&of).cloned();
+        let read = || {
+            let lacks = files.lacks_for(store, wanted);
+            lacks.map_err(|e| why_unread(&self.cannot_list(store, &wanted.sides(), &e)))
+        };
+        let lacks = known.unwrap_or_else(read);
+        let mut kept = self.read.borrow_mut();
+        kept.lacks.insert(of.clone(), lacks.clone());
+        drop(kept);
+        self.note(Relied::Texts(of.0, of.1, Answer(lacks.clone())));
         lacks.map_err(|why| unread::<Brings>(store, WhyUnread::CouldNotRead(why)))
     }
 
