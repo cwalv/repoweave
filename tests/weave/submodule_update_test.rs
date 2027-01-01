@@ -596,6 +596,73 @@ fn an_update_names_a_submodule_that_nobody_gives_with_the_line_that_fills_it() {
     assert_populated(&seat.join(&member));
 }
 
+/// What an update said that left the submodule at [`SUB`] as it was, which is once.
+fn names_the_submodule_once(said: &str) {
+    let ways = [
+        "submodule not fetched",
+        "the submodule isn't filled",
+        "submodule left where it stands",
+    ];
+    let named: usize = ways.iter().map(|way| said.matches(way).count()).sum();
+    assert_eq!(named, 1, "{said}");
+    assert!(!said.contains("failed to spawn"), "{said}");
+    assert!(said.contains("fatal: "), "git's own reason: {said}");
+}
+
+#[test]
+fn an_update_names_a_submodule_that_nobody_gives_once_wherever_it_is_lacked() {
+    let goes_away = |weave: &Weave| {
+        let elsewhere = weave.upstream_sub.with_file_name("elsewhere");
+        std::fs::rename(&weave.upstream_sub, elsewhere).unwrap();
+    };
+    let filled_by = format!("submodule update --init --recursive -- {SUB}");
+    for (in_a_workweave, without_a_clone) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let weave = weave();
+        let member = weave.add();
+        weave.forget_module_data(&member);
+        weave.lock_and_commit();
+        let at = match in_a_workweave {
+            true => weave.seat("one"),
+            false => weave.primary.clone(),
+        };
+        if without_a_clone {
+            std::fs::remove_dir_all(weave.canonical(&member)).unwrap();
+        }
+        if in_a_workweave && without_a_clone {
+            std::fs::remove_dir_all(at.join(&member)).unwrap();
+        }
+        goes_away(&weave);
+
+        let said = leaves_some(&at, &["update"]);
+
+        names_the_submodule_once(&said);
+        assert!(said.contains(&filled_by), "{said}");
+        assert!(at.join(&member).join("README").exists(), "{said}");
+    }
+}
+
+#[test]
+fn an_update_names_a_submodule_whose_next_commit_nobody_gives_once() {
+    let weave = weave();
+    let member = weave.add();
+    weave.lock_and_commit();
+    let canonical = weave.canonical(&member);
+    let stood = git(&canonical.join(SUB), &["rev-parse", "HEAD"]);
+    let nowhere = "1234567890123456789012345678901234567890";
+    let gitlink = format!("160000,{nowhere},{SUB}");
+    git(&canonical, &["update-index", "--cacheinfo", &gitlink]);
+    git(&canonical, &["commit", "-m", "a commit nobody has"]);
+    weave.lock_and_commit_with(&["--dirty"]);
+
+    let said = leaves_some(&weave.primary, &["update"]);
+
+    names_the_submodule_once(&said);
+    assert!(said.contains("It couldn't be fetched: "), "{said}");
+    assert_eq!(git(&canonical.join(SUB), &["rev-parse", "HEAD"]), stood);
+}
+
 #[test]
 fn a_submodule_git_declines_is_not_checked_out_from_local_data() {
     let weave = weave();

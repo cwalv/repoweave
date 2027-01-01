@@ -1,9 +1,10 @@
 //! A member's clone, brought aside and put in its place by a plan of its own.
 
 use crate::brought::Brought;
-use crate::manifest::{LockEntry, RepoEntry, RepoPath};
+use crate::manifest::{LockEntry, RepoEntry, RepoPath, SubmoduleRecursion};
 use crate::registry::{resolve_to_clone_info, without_secret};
 use crate::settle::{role_held, settle};
+use crate::share::fetch_submodules;
 use crate::update::{birth_point, born_line};
 use crate::vcs::{vcs_for, CloneCheckout, PinOutcome, RawRefName, Upstream, Vcs};
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -29,6 +30,9 @@ impl Watch for Puts {
 /// The clones that one command brings, which its threads share.
 pub(crate) struct Clones {
     typed: Typed,
+    /// The verb sees to submodules once the clones are there, and names then what one
+    /// still lacks.
+    pub(crate) has_submodules_follow: bool,
     /// Clones come side by side, and are put in their places one after the other.
     turn: Mutex<()>,
 }
@@ -45,6 +49,7 @@ impl Clones {
                 takes_back: None,
                 goes_on_from: None,
             },
+            has_submodules_follow: false,
             turn: Mutex::new(()),
         }
     }
@@ -83,15 +88,14 @@ impl Clones {
             views.store_write(vcs, at, |store, _| {
                 Ok(((), store.set_takes_in_from(&branch, None, Some(&upstream))?))
             })?;
-            crate::workweave::fetch_member_submodules(
-                vcs,
-                views,
-                at,
-                member,
-                role,
-                entry.recurse_submodules,
-                &format!("rwv {verb}: "),
-            );
+            if entry.recurse_submodules != SubmoduleRecursion::Skip {
+                let prefix = format!("rwv {verb}: ");
+                let fetched = fetch_submodules(vcs, views, at, role);
+                match self.has_submodules_follow {
+                    true => fetched.report_fetched(&prefix, member),
+                    false => fetched.report(&prefix, member),
+                }
+            }
             settle(vcs, at, role_held(place, role))?;
             Ok((aside, pin))
         };

@@ -875,20 +875,38 @@ pub(crate) struct SubmoduleFetch {
     pub(crate) checked_out: Vec<String>,
     /// Given a recorded commit its copy lacked.
     pub(crate) fetched: Vec<String>,
-    /// Still lacking a recorded commit, with why.
-    pub(crate) left: Vec<(String, String)>,
+    /// Still lacking a recorded commit, each once, with why.
+    left: Vec<(String, String)>,
 }
 
 impl SubmoduleFetch {
-    /// One stderr line per submodule, each opening with `prefix` and naming
-    /// it under `member`.
-    pub(crate) fn report(&self, prefix: &str, member: &RepoPath) {
+    fn leaves(&mut self, path: String, why: String) {
+        if !self.left.iter().any(|(left, _)| *left == path) {
+            self.left.push((path, why));
+        }
+    }
+
+    /// Why the submodule at `path` still lacks a commit, for whoever says more of it
+    /// than that.
+    pub(crate) fn take_why(&mut self, path: &str) -> Option<String> {
+        let at = self.left.iter().position(|(left, _)| left == path)?;
+        Some(self.left.remove(at).1)
+    }
+
+    /// One stderr line per submodule that got what it lacked, each opening with `prefix`
+    /// and naming it under `member`.
+    pub(crate) fn report_fetched(&self, prefix: &str, member: &RepoPath) {
         for path in &self.checked_out {
             eprintln!("{prefix}{member}/{path}: submodule checked out from upstream");
         }
         for path in &self.fetched {
             eprintln!("{prefix}{member}/{path}: submodule fetched");
         }
+    }
+
+    /// [`Self::report_fetched`], and a line for each that still lacks a commit.
+    pub(crate) fn report(&self, prefix: &str, member: &RepoPath) {
+        self.report_fetched(prefix, member);
         for (path, why) in &self.left {
             eprintln!("{prefix}warning: {member}/{path}: submodule not fetched: {why}");
         }
@@ -958,7 +976,7 @@ fn fetch_level(
         Err(e) => {
             let shown = shown_as.trim_end_matches('/');
             let shown = if shown.is_empty() { "." } else { shown };
-            done.left.push((shown.to_owned(), format!("{e:#}")));
+            done.leaves(shown.to_owned(), format!("{e:#}"));
             return;
         }
     };
@@ -976,7 +994,7 @@ fn fetch_level(
         views.populated(&dest);
         match checked_out {
             Ok(()) => done.checked_out.push(shown),
-            Err(e) => done.left.push((shown, format!("{e:#}"))),
+            Err(e) => done.leaves(shown, format!("{e:#}")),
         }
     }
     let mut recorded: Vec<RecordedSubmodule> = recorders
@@ -992,15 +1010,16 @@ fn fetch_level(
         }
         let shown = format!("{shown_as}{}", submodule.path);
         match nested.fetch(&module_data, &submodule) {
-            Ok(()) if nested.holds(&module_data, &submodule) => done.fetched.push(shown),
-            Ok(()) => done.left.push((
+            Ok(true) if nested.holds(&module_data, &submodule) => done.fetched.push(shown),
+            Ok(true) => done.leaves(
                 shown,
                 format!(
                     "commit {} is not on its upstream remote",
                     submodule.commit.short()
                 ),
-            )),
-            Err(e) => done.left.push((shown, format!("{e:#}"))),
+            ),
+            Ok(false) => done.leaves(shown, "the canonical clone has no copy of it".to_owned()),
+            Err(e) => done.leaves(shown, format!("{e:#}")),
         }
     }
     for submodule in own.iter().filter(|s| wanted(s)) {

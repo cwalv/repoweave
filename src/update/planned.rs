@@ -192,7 +192,8 @@ impl Updating<'_> {
             .into_iter()
             .partition(|(member, _)| !primary.join(member.as_path()).exists());
         let births = super::shared_store_lock(ctx, moving.project)?;
-        let clones = Clones::of(primary, (self.verb, &self.args()));
+        let mut clones = Clones::of(primary, (self.verb, &self.args()));
+        clones.has_submodules_follow = self.has_submodules_follow;
         let writes = Mutex::new(());
         let came = run_in_parallel(&no_clone, self.jobs, |_, (member, entry)| {
             let born = [births.as_ref(), lock].into_iter().flatten();

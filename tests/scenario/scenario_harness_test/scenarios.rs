@@ -34508,7 +34508,12 @@ pub fn j20_a_colleague_moves_a_nested_repository() -> Journey {
             mark: "lib-new",
         }),
         Step::new_machine(Machine::B).expect(Exit::Succeeds),
-        Step::rwv(&b(), &["update"]).expect(Exit::Succeeds),
+        Step::rwv(&b(), &["update"])
+            .expect(Exit::Code(3))
+            .claim(Claim::OutputContains("the submodule isn't filled: "))
+            .claim(Claim::OutputContains("To fill it: git -C "))
+            .claim(Claim::OutputLacks("submodule not fetched"))
+            .claim(Claim::OutputLacks("failed to spawn")),
         Step::git(
             &b(),
             Repo::App,

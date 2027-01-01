@@ -493,8 +493,7 @@ impl<'a> Projects<'a> {
             };
             let verb = came.verb.unwrap_or(verb);
             came.tell(verb);
-            let dir = &project.at.0;
-            if let Err(why) = came.settles(&Views::new(), project.ctx, dir, verb, Some(ended)) {
+            if let Err(why) = came.settles(&Views::new(), project.ctx, verb, Some(ended)) {
                 eprintln!("[warning] core: {why:#}");
                 crate::exit_status::something_stays();
             }

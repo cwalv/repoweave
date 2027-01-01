@@ -656,7 +656,7 @@ impl Moves<'_> {
         }
         entry_report::relink(views, verb, self.ctx, &came.entries);
         crate::setter::tell_left_by_the_plan(ended, [members]);
-        let placements = members.settles(views, self.ctx, self.dir, verb, ended)?;
+        let placements = members.settles(views, self.ctx, verb, ended)?;
         if !came.missing.is_empty() {
             let more = MemberSelection::only(&came.missing);
             crate::update::align_carrying(self.ctx, verb, &more)?;

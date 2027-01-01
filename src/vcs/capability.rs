@@ -429,8 +429,8 @@ pub trait NestedCheckouts: Send + Sync {
 
     /// Fetch `nested`'s recorded commit from its upstream remote into the
     /// copy of its repository held under `module_data`, leaving every
-    /// checkout as it is.
-    fn fetch(&self, module_data: &Path, nested: &RecordedSubmodule) -> Result<(), VcsError>;
+    /// checkout as it is. `false` where no copy is held there.
+    fn fetch(&self, module_data: &Path, nested: &RecordedSubmodule) -> Result<bool, VcsError>;
 
     /// Every store nested in `checkout`, one of this store's, that removing
     /// it removes, at any depth, checked out or not: each checked-out one by

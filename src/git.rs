@@ -4930,9 +4930,12 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         Ok(())
     }
 
-    fn fetch(&self, module_data: &Path, submodule: &RecordedSubmodule) -> Result<(), VcsError> {
+    fn fetch(&self, module_data: &Path, submodule: &RecordedSubmodule) -> Result<bool, VcsError> {
         let source = module_repository(module_data, submodule);
-        submodules::fetch(&source, &submodule.commit)
+        match source.is_dir() {
+            true => submodules::fetch(&source, &submodule.commit).map(|()| true),
+            false => Ok(false),
+        }
     }
 
     fn create(

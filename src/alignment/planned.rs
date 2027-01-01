@@ -4,7 +4,6 @@ use super::{Aligner, Found, Member, Pin, Plan, Target};
 use crate::diagnosis::{fact_text, Fact, Judged, Report, State};
 use crate::git::kept_texts;
 use crate::manifest::{LockFile, ProjectName, RepoEntry, RepoPath, Role, SubmoduleRecursion};
-use crate::member_selection::MemberSelection;
 use crate::open_entries::tell_stays;
 use crate::path_spelling::{weave_relative, CanonicalPath};
 use crate::placement::PlacementOutput;
@@ -13,7 +12,8 @@ use crate::plan::snapshot::{checkout_named, Snapshot};
 use crate::plan::{Bytes, Commit, Content, Draft, HeadAt, Left, Otherwise, WhyNot};
 use crate::setter::{leads_to, takes_in_from};
 use crate::share::{
-    populate_submodules, FilePlacement, Filesystem, SubmoduleFollowing, SubmodulePopulation,
+    fetch_submodules, follow_submodules, populate_submodules, FilePlacement, Filesystem,
+    SubmoduleFollowing, SubmodulePopulation,
 };
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout};
@@ -582,7 +582,6 @@ impl Came {
         &self,
         views: &Views,
         ctx: &WorkspaceContext,
-        project_dir: &Path,
         verb: &str,
         ended: Option<&Ended>,
     ) -> anyhow::Result<Vec<PlacementOutput>> {
@@ -593,7 +592,7 @@ impl Came {
         if let Some(ended) = ended {
             self.tells_submodules(views, verb, ended)?;
         }
-        self.follows(views, ctx, project_dir, verb, ended)?;
+        self.follows(views, ctx, verb, ended);
         Ok(placed.unwrap_or_default())
     }
 
@@ -649,16 +648,8 @@ impl Came {
         Ok(())
     }
 
-    fn follows(
-        &self,
-        views: &Views,
-        ctx: &WorkspaceContext,
-        project_dir: &Path,
-        verb: &str,
-        ended: Option<&Ended>,
-    ) -> anyhow::Result<()> {
+    fn follows(&self, views: &Views, ctx: &WorkspaceContext, verb: &str, ended: Option<&Ended>) {
         let prefix = format!("rwv {verb}: ");
-        let mut behind = Vec::new();
         for (path, dir, role) in &self.recurses {
             let left = ended.iter().flat_map(|ended| &ended.left);
             let mut left = left.filter(|left| !self.is_of_bits(left));
@@ -668,22 +659,32 @@ impl Came {
             }
             let clone = ctx.primary_path().join(path.as_path());
             let vcs = crate::vcs::project_vcs();
-            crate::share::fetch_submodules(vcs.as_ref(), views, &clone, *role)
-                .report(&prefix, path);
-            if !scan_uninitialized_submodules(dir).is_empty() {
-                let filled = populate_submodules(vcs.as_ref(), views, dir, *role, &Filesystem);
-                filled.report_filled(&prefix, path);
-                let left = filled.left_in(&CheckoutAt(dir.clone()));
-                left.iter().for_each(tell_stays);
+            let vcs = vcs.as_ref();
+            let mut fetched = fetch_submodules(vcs, views, &clone, *role);
+            let mut filled = match scan_uninitialized_submodules(dir).is_empty() {
+                true => SubmodulePopulation::default(),
+                false => populate_submodules(vcs, views, dir, *role, &Filesystem),
+            };
+            for left in &mut filled.left {
+                if let Some(why) = fetched.take_why(&left.path) {
+                    left.why = why;
+                }
             }
-            behind.push(path.clone());
+            let mut follows = follow_submodules(vcs, views, dir);
+            for (submodule, said) in &mut follows.left {
+                if let Some(why) = fetched.take_why(submodule) {
+                    said.push_str(&format!("\nIt couldn't be fetched: {why}"));
+                }
+            }
+            fetched.report(&prefix, path);
+            filled.report_filled(&prefix, path);
+            let left = filled.left_in(&CheckoutAt(dir.clone()));
+            left.iter().for_each(tell_stays);
+            follows.report(&prefix, path);
+            if !follows.left.is_empty() {
+                crate::exit_status::something_stays();
+            }
         }
-        let (root, only) = (ctx.active_path(), MemberSelection::only(&behind));
-        let follow = crate::update::follow_member_submodules;
-        if !behind.is_empty() && !follow(views, root, project_dir, &only, verb)?.is_empty() {
-            crate::exit_status::something_stays();
-        }
-        Ok(())
     }
 }
 
