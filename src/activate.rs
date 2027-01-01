@@ -338,8 +338,7 @@ pub(crate) fn told_from_a_persons(
 /// at primary and the workweave directory inside a workweave — the isolation
 /// contract pinned by `doctor_workweave_content_fix_isolation_test`.
 ///
-/// **Install hooks run**, unlike the workweave-flavored
-/// [`workweave_intent`]. A `generated_files()` lockfile has no other
+/// **Install hooks run**. A `generated_files()` lockfile has no other
 /// author — only `cargo generate-lockfile` / `npm install` / `uv sync`
 /// produce one, so a hook-suppressed `--fix` reports the lock as regenerable
 /// and then leaves it missing. Hooks only fire when doctor already found
@@ -2178,8 +2177,7 @@ impl RestorePoint {
 /// Compute the owner-scoped surfacing set for the project `root` currently
 /// presents — the pointer at primary, the marker in a workweave. Returns an
 /// empty set if `root` presents no project (in which case no symlinks are
-/// owned by rwv and nothing gets removed). This is the deactivate-side
-/// analog of step 2 in [`activate_at`].
+/// owned by rwv and nothing gets removed).
 fn compute_active_owned_set(root: &Path) -> anyhow::Result<BTreeSet<String>> {
     let observed = match observe_root(root) {
         Some(observation) => observation,
