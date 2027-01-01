@@ -2216,6 +2216,10 @@ impl Run<'_, '_> {
                 (Piece::Path(it), Stands::To { ours: true }) => {
                     let since = since.get(&it.at.checkout);
                     if since.is_some_and(|since| since.took_in(&it.at.path)) {
+                        if !it.was_committed {
+                            let why = "what stood there before was committed nowhere";
+                            told[n] = Became::Left(why.to_owned());
+                        }
                         continue;
                     }
                 }

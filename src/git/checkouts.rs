@@ -580,6 +580,8 @@ impl WritesCheckouts for GitVcs {
             back.insert(
                 path.clone(),
                 match (before, is_to_be) {
+                    // What somebody had staged there before is theirs.
+                    (Some(Place::Named(was)), _) => Place::Committed(was.index.clone()),
                     (Some(Place::LeftOut(_)), Some(is)) => Place::LeftOut(is.clone()),
                     _ => Place::Committed(is_to_be.cloned()),
                 },

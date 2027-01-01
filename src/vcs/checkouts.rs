@@ -549,7 +549,8 @@ pub trait WritesCheckouts: ReadsCheckouts + MakesCommits + super::WritesWholeChe
 
     /// Have `index`, a copy of that of the checkout at `at`, hold what a commit `has`
     /// for each path that it holds just as the second of `sides` and not as the first,
-    /// where the commit doesn't. Which those were.
+    /// where the commit doesn't, or what somebody had staged there before. Which those
+    /// were.
     fn give_back(
         &self,
         by: &Numbered,

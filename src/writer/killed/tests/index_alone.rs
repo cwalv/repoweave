@@ -38,6 +38,11 @@ pub(super) mod tests {
         git(&b, &["add", "."]);
         git(&b, &["commit", "-q", "-m", "committed"]);
         git(&b, &["update-ref", "refs/x/committed", "HEAD"]);
+        std::fs::write(b.join("further"), "further").unwrap();
+        git(&b, &["add", "further"]);
+        git(&b, &["commit", "-q", "-m", "further"]);
+        git(&b, &["update-ref", "refs/x/further", "HEAD"]);
+        git(&b, &["reset", "-q", "--hard", "HEAD~1"]);
         make_swept(&b, "committed");
         list(weave);
         for (path, [index, file]) in FILES {
@@ -68,7 +73,11 @@ pub(super) mod tests {
             let ours = stands(&|text| text.replace(TYPED.1, TYPED.0));
             otherwise.comes_to.insert(path.into(), ours);
         }
-        weave.brings_clone(draft, "b", "committed", otherwise);
+        let to = match plan {
+            INDEX_FURTHER => "further",
+            _ => "committed",
+        };
+        weave.brings_clone(draft, "b", to, otherwise);
     }
 
     fn texts(b: &Path) -> Vec<[String; 2]> {
@@ -117,6 +126,61 @@ pub(super) mod tests {
                     undone_everywhere(template, plan, dies);
                 }
             }
+        });
+    }
+
+    /// Killed once `is_it` is so, with the lock removed as git tells them to.
+    fn killed_and_unlocked(
+        template: &Weave,
+        plan: &str,
+        is_it: impl Fn(&Path) -> bool,
+    ) -> (tempfile::TempDir, Case, PathBuf) {
+        let at = |case: &Case| case.weave.dir.join("b");
+        let stands = |case: &Case| !case.weave.entry_files().is_empty() && is_it(&at(case));
+        let (dir, case) = killed_where(template, plan, Dies::Rwv, stands);
+        let b = at(&case);
+        std::fs::remove_file(b.join(".git/index.lock")).unwrap();
+        (dir, case, b)
+    }
+
+    #[test]
+    fn an_edit_that_lay_aside_as_they_committed_what_the_run_wrote_is_kept_and_named() {
+        in_files(|template| {
+            make(template);
+            let [_, had] = FILES[4].1.map(text_of);
+            let ours = had.replace(TYPED.1, TYPED.0);
+            let file = |b: &Path| std::fs::read_to_string(b.join("only-file")).unwrap_or_default();
+            let (_dir, case, b) = killed_and_unlocked(template, FILE_ALONE, |b| file(b) == ours);
+            git(&b, &["commit", "-q", "-a", "-m", "theirs"]);
+
+            let went = case.weave.next(&case.weave.writer());
+
+            assert_eq!(file(&b), ours);
+            let aside = went.before.iter().flat_map(|ended| &ended.still_aside);
+            let aside: Vec<_> = aside
+                .map(|at| std::fs::read_to_string(at).unwrap())
+                .collect();
+            assert_eq!(aside, [had], "{went:?}");
+        });
+    }
+
+    #[test]
+    fn what_was_staged_before_the_run_is_staged_again_where_it_goes_back() {
+        in_files(|template| {
+            make(template);
+            let [had, _] = FILES[1].1.map(text_of);
+            let ours = had.replace(TYPED.1, TYPED.0);
+            let staged = |b: &Path| git(b, &["cat-file", "blob", ":both"]);
+            let (_dir, case, b) =
+                killed_and_unlocked(template, INDEX_FURTHER, |b| staged(b) == ours);
+            std::fs::write(b.join("mine"), "mine").unwrap();
+            git(&b, &["add", "mine"]);
+            git(&b, &["commit", "-q", "-m", "theirs", "--", "mine"]);
+
+            let went = case.weave.next(&case.weave.writer());
+
+            assert_eq!(staged(&b), had, "{went:?}");
+            assert_eq!(went.before[0].way, Way::Back, "{went:?}");
         });
     }
 

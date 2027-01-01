@@ -90,6 +90,7 @@ mod tests {
     const LINE_COMES: &str = "a line comes";
     const INDEX_ALONE: &str = "index alone";
     const FILE_ALONE: &str = "file alone";
+    const INDEX_FURTHER: &str = "index and a commit";
     const LONE: &str = "lone";
     const SEVERAL_SWITCH: &str = "several switch";
     const BESIDE_THE_WEAVE: &str = "beside the weave";
@@ -420,7 +421,7 @@ mod tests {
         if name == KEPT_OUT {
             return weave.plan(|draft| kept_out::tests::writes(weave, draft));
         }
-        if [INDEX_ALONE, FILE_ALONE].contains(&name) {
+        if [INDEX_ALONE, FILE_ALONE, INDEX_FURTHER].contains(&name) {
             return weave.plan(|draft| index_alone::tests::says_ours(weave, draft, name));
         }
         if let Some(to) = name.strip_prefix(DRIFTED) {
