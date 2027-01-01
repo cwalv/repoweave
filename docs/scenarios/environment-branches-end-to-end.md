@@ -63,8 +63,8 @@ rwv push: asking the remotes of projects/app, github/acme/lib what they have
 # the default configuration does not carry it
 $ rwv switch main
 switched to main
-rwv switch: done (1 repo(s) ready)
 rwv switch: github/acme/lib: files <placed>
+rwv switch: done (1 repo(s) ready)
 target: project app (.rwv-active)
 $ rwv status
 github/acme/lib  main    <sha>  lock: <sha>  [ok]
@@ -78,8 +78,8 @@ target: project app (.rwv-active)
 doctor: scanning 2 checkout(s) for drift...
 $ rwv switch env-x
 switched to env-x
-rwv switch: done (1 repo(s) ready)
 rwv switch: github/acme/lib: files <placed>
+rwv switch: done (1 repo(s) ready)
 target: project app (.rwv-active)
 $ rwv status
 github/acme/lib  env-x   <sha>  lock: <sha>  [ok]
