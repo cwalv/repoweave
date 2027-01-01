@@ -161,6 +161,7 @@ impl Weave {
             (lib.join("cache/deep/module"), MINE, 0o444),
             (lib.join("new.txt"), MINE, 0o755),
             (lib.join("README.md"), MINE, 0o644),
+            (lib.join("README"), MINE, 0o644),
         ] {
             std::fs::write(&file, text).unwrap();
             let long_ago = std::time::SystemTime::UNIX_EPOCH;
@@ -296,7 +297,7 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whol
         std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
         std::fs::write(exclude, ".env\n").unwrap();
         std::fs::write(weave.at(LIB).join(".env"), SECRET).unwrap();
-        let before = of_a_person(&weave.seat());
+        let before = of_a_person(&weave.at(LIB));
         let killed = held(&["land", "--retire"], &weave.seat(), (&weave, nth))?.kill();
         let has_landed = || weave.clone_of(APP).join("work.txt").exists();
         if !has_landed() {
@@ -311,7 +312,7 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whol
         assert!(has_landed(), "{said}");
         if goes_back == Some(true) {
             assert!(weave.has_all_its_checkouts(), "{said}");
-            assert_eq!(of_a_person(&weave.seat()), before, "{said}");
+            assert_eq!(of_a_person(&weave.at(LIB)), before, "{said}");
             assert!(said.contains("what it landed stands"), "{said}");
             let typed = match nth % 3 {
                 0 => succeed(&["abort"], weave.primary()),
@@ -327,7 +328,7 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whol
             assert_eq!(has_landed(), !is_aborted, "{said}\n{typed_so}");
             assert_eq!(weave.seat().exists(), is_aborted, "{said}\n{typed_so}");
             if is_aborted {
-                assert_eq!(of_a_person(&weave.seat()), before, "{said}\n{typed_so}");
+                assert_eq!(of_a_person(&weave.at(LIB)), before, "{said}\n{typed_so}");
             }
         } else if goes_back == Some(false) {
             assert!(!weave.seat().exists(), "{said}");
@@ -346,10 +347,10 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whol
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
 fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_took() {
-    let puts = ["a folder", "a checkout", "a branch"];
-    for put in puts {
+    for put in ["a folder", "a clone", "a branch", "a workweave"] {
         let ends = at_each_effect(|nth| {
             let weave = Weave::with_what_is_nowhere_else();
+            let before = of_a_person(&weave.seat());
             let tips = [APP, LIB, PROJECT].map(|repo| weave.tip_of(repo));
             held(&WITH_ALL, weave.primary(), (&weave, nth))?.kill();
             let goes_back = weave.says_it_goes_back();
@@ -363,19 +364,22 @@ fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_too
             if goes_back != Some(true) || !is_free {
                 return Some(false);
             }
+            if put == "a workweave" {
+                let create = ["workweave", "create", "seat", "--project", "proj"];
+                let create = run(&create, weave.primary());
+                let said = format!("{nth}: {}", describe(&create));
+                assert!(!create.status.success(), "{said}");
+                assert!(said.contains("is taken back now"), "{said}");
+                assert_eq!(of_a_person(&weave.seat()), before, "{said}");
+                return Some(true);
+            }
             let one = common::git_in(&clone, &["commit-tree", "HEAD^{tree}", "-m", "theirs"]);
             match put {
                 "a folder" => std::fs::create_dir_all(&at).unwrap(),
-                "a checkout" => {
-                    let add = [
-                        "worktree",
-                        "add",
-                        "-q",
-                        "--detach",
-                        at.to_str().unwrap(),
-                        &one,
-                    ];
-                    common::git_in(&clone, &add);
+                "a clone" => {
+                    let from = common::file_url(&clone);
+                    let to = at.to_str().unwrap();
+                    common::git_in(weave.outside(), &["clone", "-q", &from, to]);
                 }
                 _ => {
                     common::git_in(&clone, &["branch", "proj--seat", &one]);
@@ -391,7 +395,7 @@ fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_too
 
             let said = format!("{put}, {nth}: {}", describe(&next));
             assert!(said.contains("is taken back now"), "{said}");
-            let secrets = [".env", "cache/deep/module", "new.txt", "README.md"];
+            let secrets = [".env", "cache/deep/module", "new.txt", "README"];
             let lies = |file: &str| {
                 let texts = [SECRET, MINE];
                 let is_it = |at: &Path| {
