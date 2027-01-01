@@ -611,6 +611,7 @@ pub(super) mod tests {
     }
 
     type Does<'t> = &'t dyn Fn(&Path);
+    type Calls<'t> = &'t dyn Fn(&mut Draft<CommitId>);
 
     #[test]
     fn what_a_person_has_in_the_way_or_is_in_the_middle_of_keeps_it_where_it_is() {
@@ -992,7 +993,7 @@ pub(super) mod tests {
         let stage = Stage::of(&weave, true);
         stage.set(Way::ToAnother);
         let at = CheckoutAt(weave.dir.join("made"));
-        let calls: [&dyn Fn(&mut Draft<CommitId>); 2] = [
+        let calls: [Calls<'_>; 2] = [
             &|draft| {
                 let (at, own) = (stage.at.clone(), stage.branch(OWN));
                 draft.brings(at, own, stage.commit("own~"), Writable, &[]);
