@@ -5,6 +5,7 @@ use crate::common;
 use crate::common::cli::{describe, run, succeed};
 use common::git_in;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Child, Output, Stdio};
 
 const APP: &str = "github/acme/app";
@@ -125,6 +126,7 @@ impl Weave {
 
     /// Start `args`, and come back once its fetch hangs until [`goes_on`](Self::goes_on).
     /// Who fetches after it isn't kept.
+    #[cfg(unix)]
     fn hanging(&self, args: &[&str]) -> Child {
         let [first, goes] = ["first", "goes"].map(|name| self.beside(name));
         self.gives(&format!(
@@ -146,6 +148,7 @@ impl Weave {
         child
     }
 
+    #[cfg(unix)]
     fn goes_on(&self, child: Child) -> Output {
         std::fs::write(self.beside("goes"), "").unwrap();
         child.wait_with_output().unwrap()

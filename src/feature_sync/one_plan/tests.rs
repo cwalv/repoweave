@@ -378,33 +378,40 @@ fn a_reader_goes_in_the_plan_from_a_partial_clone_and_in_a_sparse_checkout_too()
 }
 
 #[test]
-fn a_reader_whose_clone_lacks_a_text_is_left_with_the_line_that_fetches_it() {
+fn a_reader_whose_clone_lacks_a_text_gets_it_first_and_is_left_where_it_does_not_come() {
     let [one, docs, two, _] = REPOS;
-    let seat = Seat::reading(Some(docs));
-    seat.is_partial(docs);
-    let (clone, stood) = (seat.main.join(docs), seat.head(docs));
-    let text = git(&clone, &["rev-parse", "main:theirs"]);
-    let (folder, name) = text.split_at(2);
-    let text = clone.join(".git/objects").join(folder).join(name);
-    std::fs::remove_file(text).unwrap();
-    let Became::Left { why, .. } = seat.planned(docs) else {
-        panic!("it goes");
-    };
-    assert!(
-        why.contains("theirs: its text isn't in this partial clone"),
-        "{why}"
-    );
-    assert!(why.contains("git -C"), "{why}");
+    for comes in [true, false] {
+        let seat = Seat::reading(Some(docs));
+        seat.is_partial(docs);
+        let (clone, stood) = (seat.main.join(docs), seat.head(docs));
+        let whole = seat.main.with_file_name("whole");
+        let to = whole.to_str().unwrap();
+        git(&clone, &["clone", "-q", "--mirror", ".", to]);
+        git(&whole, &["config", "uploadpack.allowFilter", "true"]);
+        git(&whole, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        let text = git(&clone, &["rev-parse", "main:theirs"]);
+        let (folder, name) = text.split_at(2);
+        let text = clone.join(".git/objects").join(folder).join(name);
+        std::fs::remove_file(text).unwrap();
+        let url = if comes { to } else { "/nowhere" };
+        git(&clone, &["config", "remote.origin.url", url]);
+        assert!(matches!(seat.planned(docs), Became::Pinned(_)));
 
-    let left = seat
-        .syncs(&MadeUp::default())
-        .err()
-        .expect("a repo is left");
+        let went = seat.syncs(&MadeUp::default());
 
-    assert!(crate::exit_status::is_remainder(&left), "{left:#}");
-    assert_eq!(seat.head(docs), stood);
-    for member in [one, two] {
-        assert!(seat.root.join(member).join("theirs").exists(), "{member}");
+        match went {
+            Ok(Ended::Whole) => assert!(comes),
+            Ok(_) => panic!("it stops"),
+            Err(left) => {
+                assert!(!comes, "{left:#}");
+                assert!(crate::exit_status::is_remainder(&left), "{left:#}");
+            }
+        }
+        assert_eq!(seat.head(docs) == stood, !comes);
+        assert_eq!(seat.root.join(docs).join("theirs").exists(), comes);
+        for member in [one, two] {
+            assert!(seat.root.join(member).join("theirs").exists(), "{member}");
+        }
     }
 }
 
