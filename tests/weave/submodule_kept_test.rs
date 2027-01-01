@@ -94,7 +94,7 @@ impl Filled {
         let at = git(&self.app, &["rev-parse", "HEAD"]);
         assert_eq!(at, self.commits[n], "{args:?}: {said}");
         assert_eq!(stands(), stood, "{args:?}: {said}");
-        assert!(!said.contains(ONE), "{args:?}: {said}");
+        assert!(!said.contains("submodule"), "{args:?}: {said}");
     }
 }
 
@@ -152,9 +152,14 @@ fn a_pin_and_switches_there_and_back_leave_a_submodule_that_its_member_does_not_
 #[test]
 fn a_restored_checkout_leaves_a_submodule_that_its_member_does_not_recurse_into() {
     let filled = Filled::skipping();
-    let name = format!("HEAD/{}", &filled.commits[1][..12]);
-    let point = format!("refs/rwv/backup/{name}");
-    git(&filled.app, &["update-ref", &point, &filled.commits[1]]);
+    let (at, app) = (&filled.commits[1], &filled.app);
+    let tree = format!("{at}^{{tree}}");
+    let state = git(app, &["commit-tree", &tree, "-p", at, "-m", "state"]);
+    let name = format!("HEAD/{}", &state[..12]);
+    git(
+        app,
+        &["update-ref", &format!("refs/rwv/backup/{name}"), &state],
+    );
     let restore = ["restore-point", "restore", &filled.member, &name, "--whole"];
 
     filled.goes(&restore, 1);
