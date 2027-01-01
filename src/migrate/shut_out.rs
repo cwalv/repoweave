@@ -33,7 +33,7 @@ pub(super) fn lay_everywhere(views: &Views, primary: &Path) -> (bool, usize) {
                 Ok(false) => {}
                 Err(e) => {
                     left_open += 1;
-                    let inside = workspace.join(crate::shut_out::FILE);
+                    let inside = crate::shut_out::path_in(&workspace).reported();
                     open(&format!("{e:#}"), &put_right(primary, &inside));
                 }
             }

@@ -46,16 +46,11 @@ fn ends_of_0_28_4(workspace: &Path) -> Vec<Option<i32>> {
     let Some(binary) = std::env::var_os("RWV_0_28_4") else {
         return Vec::new();
     };
-    let ours = common::rwv();
-    let env: Vec<_> = ours
-        .get_envs()
-        .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
-        .collect();
     let typed = [&["lock", "--commit"][..], &["materialize"], &["fetch"]];
     let ends = typed.map(|args| {
-        let mut old = std::process::Command::new(&binary);
-        old.env_clear().envs(env.clone()).args(args);
-        old.current_dir(workspace).output().unwrap().status.code()
+        let mut old = common::cleared_env::command(&binary);
+        let out = old.args(args).current_dir(workspace).output().unwrap();
+        out.status.code()
     });
     ends.to_vec()
 }
@@ -123,8 +118,9 @@ fn printed(text: &str, holds: &str) -> String {
         .to_owned()
 }
 
-fn run_printed(w: &Weave, text: &str, holds: &str) {
-    succeeded(common::run_advised(&printed(text, holds), &w.root));
+/// `text` is what a command typed in `at` printed.
+fn run_printed(at: &Path, text: &str, holds: &str) {
+    succeeded(common::run_advised(&printed(text, holds), at));
 }
 
 #[test]
@@ -146,7 +142,7 @@ fn a_table_that_goes_waits_for_an_open_git_operation_and_gits_own_line_ends_it()
         1,
         "{text}"
     );
-    run_printed(&w, &text, "merge --abort");
+    run_printed(&w.root, &text, "merge --abort");
     goes_through(&w);
 }
 
@@ -292,7 +288,7 @@ fn a_branch_whose_record_is_not_written_is_recorded_by_a_printed_line() {
     let text = withheld(&w);
     names(&text, &project_of(&w.seat), "a target cycle");
     goes_on_with_this_release(&everywhere(&w), &text);
-    run_printed(&w, &text, &format!("set-mode {seat} declared"));
+    run_printed(&w.root, &text, &format!("set-mode {seat} declared"));
     goes_through(&w);
 }
 
@@ -417,7 +413,7 @@ fn after_a_record_began_anew_an_edit_is_kept_and_named_and_what_nobody_edited_st
             "#!/bin/sh\necho made > package-lock.json\n",
         );
         let found = std::env::join_paths(
-            std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+            std::iter::once(bin).chain(std::env::split_paths(&common::path_finding_this_rwv())),
         );
         let out = common::rwv()
             .arg("materialize")
@@ -429,7 +425,7 @@ fn after_a_record_began_anew_an_edit_is_kept_and_named_and_what_nobody_edited_st
         assert_eq!(std::fs::read(&generated).unwrap(), b"made\n");
         assert_eq!(told.contains("package-lock.json"), is_edited, "{told}");
         if is_edited {
-            run_printed(&w, &told, "rwv restore-point restore");
+            run_printed(&w.seat, &told, "rwv restore-point restore");
             assert_eq!(std::fs::read(&generated).unwrap(), stands);
         }
 
