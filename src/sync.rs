@@ -10059,12 +10059,9 @@ fn ends_writes_of_dropped(
     let is_dropped = |op: Option<&op_state::OpId>| {
         op.is_some_and(|op| match header {
             Some(header) => header.id == *op,
-            None => crate::check::stands_nowhere_but(
-                views,
-                ctx.primary_path(),
-                owner.as_path(),
-                op,
-            ),
+            None => {
+                crate::check::stands_nowhere_but(views, ctx.primary_path(), owner.as_path(), op)
+            }
         })
     };
     let mut said = Vec::new();
