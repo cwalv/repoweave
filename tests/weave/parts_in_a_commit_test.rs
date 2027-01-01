@@ -517,6 +517,32 @@ fn a_part_a_person_marks_as_rwvs_is_kept_and_then_written() {
     assert!(git_in(weave.project(), &["show", &of_kept]).contains("mine-too"));
 }
 
+#[test]
+fn a_part_marked_by_hand_is_kept_where_git_is_told_not_to_look_at_it() {
+    for hide in ["--assume-unchanged", "--skip-worktree"] {
+        let weave = Weave::new();
+        let mine = "[workspace]\nmembers = [\"tools/mine\"]\n";
+        std::fs::write(weave.project().join("Cargo.toml"), mine).unwrap();
+        git_in(weave.project(), &["add", "Cargo.toml"]);
+        common::commit_staged(weave.project(), "my workspace");
+        weave.done(REMOVE);
+        git_in(weave.project(), &["update-index", hide, "Cargo.toml"]);
+        let marked = mine.replace("members", "# managed by rwv\nmembers");
+        let marked = marked.replace("mine", "mine-too");
+        std::fs::write(weave.project().join("Cargo.toml"), marked).unwrap();
+
+        let setter = ["member", "set-role", APP, "fork", "--no-materialize"];
+        let said = common::cli::describe(&weave.run(&setter));
+
+        let is_there = weave.on_disk("Cargo.toml").contains("mine-too");
+        assert!(
+            is_there || weave.keeps(&said, "Cargo.toml", "mine-too"),
+            "{hide}: {said}"
+        );
+        assert!(!is_there, "{hide}: {said}");
+    }
+}
+
 /// Without rwv's notes of what it wrote, a part no commit has is nobody's word.
 #[test]
 fn a_part_nobody_can_say_who_changed_stays_until_it_is_said() {

@@ -22,7 +22,7 @@ use crate::whose::facts::Unread;
 use crate::whose::{Kept, Persons};
 use anyhow::Context;
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -554,13 +554,17 @@ pub(crate) fn restore_point_of(
 ) -> anyhow::Result<Option<BackupName>> {
     let generated = generated_alone(what);
     // The VCS may be told not to look at one of them.
-    let writing = what.iter().filter_map(path_of).collect();
+    let mut writing = BTreeSet::new();
     let what = match &generated {
         Some(paths) => Keeps::Generated(seen, paths),
-        None => Keeps::Before {
-            writing: &writing,
-            had: &Vec::from_iter(seen.on.commit()),
-        },
+        None => {
+            writing.extend(what.iter().filter_map(path_of));
+            refuse_ignored(at, what, &writing)?;
+            Keeps::Before {
+                writing: &writing,
+                had: &Vec::from_iter(seen.on.commit()),
+            }
+        }
     };
     let state = texts.keep_state(at, what)?;
     Ok(state.map(|(name, commit)| {
@@ -573,11 +577,34 @@ fn path_of(kept: &Kept) -> Option<TreePath> {
     match kept {
         Kept::GeneratedFile(at)
         | Kept::Region(RegionAt { file: at, .. })
-        | Kept::Persons(Persons::Edit(at) | Persons::StagedText(at) | Persons::Ignored(at)) => {
-            Some(at.path.clone())
-        }
+        | Kept::Persons(Persons::Edit(at) | Persons::StagedText(at)) => Some(at.path.clone()),
         Kept::Persons(_) => None,
     }
+}
+
+/// A file the VCS ignores goes into no store: it may hold a secret.
+fn refuse_ignored(
+    at: &CheckoutAt,
+    what: &[Kept],
+    writing: &BTreeSet<TreePath>,
+) -> anyhow::Result<()> {
+    let mut ignored = crate::git::checkouts().passed_over(at, writing)?;
+    ignored.extend(what.iter().filter_map(|kept| match kept {
+        Kept::Persons(Persons::Ignored(at)) => Some(at.path.clone()),
+        _ => None,
+    }));
+    if ignored.is_empty() {
+        return Ok(());
+    }
+    let ignored: Vec<String> = ignored.iter().map(TreePath::to_string).collect();
+    Err(crate::untokened!(
+        Owed,
+        "{}: git is told to ignore {}, and what is ignored goes into no restore point, so nothing \
+         was changed. Move it elsewhere, or commit that git doesn't track it any more, and run \
+         this again",
+        at.0.display(),
+        ignored.join(", ")
+    ))
 }
 
 /// Have the draft make a restore point `name` of `commit`.

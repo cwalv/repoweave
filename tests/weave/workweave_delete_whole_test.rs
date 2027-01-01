@@ -444,3 +444,33 @@ fn what_git_was_told_for_one_checkout_alone_is_named_as_gone() {
     );
     assert!(said.contains("my.key"), "{said}");
 }
+
+/// The commit still has it, so it counts as an edit, and its text may be a secret.
+#[test]
+fn an_ignored_file_goes_into_no_store_though_the_commit_still_has_it() {
+    let weave = Weave::new();
+    let app = weave.at(APP);
+    std::fs::write(app.join(".env"), "old\n").unwrap();
+    common::git_in(&app, &["add", ".env"]);
+    common::commit_staged(&app, "by mistake");
+    common::git_in(&app, &["rm", "-q", "--cached", ".env"]);
+    std::fs::write(app.join(".gitignore"), ".env\n").unwrap();
+    std::fs::write(app.join(".env"), MINE).unwrap();
+    let every_word = ["--discard-uncommitted", "--discard-unlanded"];
+
+    let said = describe(&weave.delete(&every_word));
+
+    assert!(said.contains("git is told to ignore .env"), "{said}");
+    assert!(weave.has_all_its_checkouts(), "{said}");
+    assert_eq!(std::fs::read_to_string(app.join(".env")).unwrap(), MINE);
+    let all = ["cat-file", "--batch-all-objects", "--batch"];
+    let all = common::git().args(all).current_dir(&app).output().unwrap();
+    assert!(!String::from_utf8_lossy(&all.stdout).contains(MINE));
+
+    common::git_in(&app, &["add", ".gitignore"]);
+    common::commit_staged(&app, "not tracked any more");
+    let out = weave.delete(&every_word);
+
+    assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
+    assert!(!weave.seat().exists());
+}

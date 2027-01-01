@@ -20,7 +20,7 @@ use crate::vcs::{
     RawRefName, ResolvedRevisionId, Stands as StandsThere, Vcs,
 };
 use crate::views::Views;
-use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
+use crate::whose::change::{BranchAt, CheckoutAt, StoreAt, Thing};
 use crate::workspace::WorkspaceContext;
 use crate::workweave::{scan_uninitialized_submodules, Materialized, Relink};
 use crate::writer::Ended;
