@@ -93,6 +93,70 @@ mod tests {
         }
     }
 
+    impl Project {
+        /// Lead the member to a new commit that git signs where it is told to, and the
+        /// project to one that is `unsigned` or signed as well, and goes on `parent`.
+        fn commits_in_both(&self, weave: &Weave, unsigned: bool, parent: &str) {
+            let new = |clone: &str, at: &CheckoutAt, parent: &str| NewCommit {
+                store: weave.store(clone),
+                parents: vec![Commit::There(
+                    CommitId::parse(&git(&at.0, &["rev-parse", parent])).unwrap(),
+                )],
+                message: format!("in {clone}"),
+                tree: PlannedTree {
+                    planned: tree_of(&at.0, "HEAD"),
+                    pins: Vec::new(),
+                },
+            };
+            let planner = |_: &Snapshot<'_>, mut draft: Draft<Commit>| {
+                let of_member = draft.commit(new("a", &weave.member(), "HEAD"));
+                let of_project = match unsigned {
+                    true => draft.commit_unsigned(new("b", &self.at, parent)),
+                    false => draft.commit(new("b", &self.at, parent)),
+                };
+                let branch = weave.members_branch();
+                draft.brings(weave.member(), branch, of_member, WriteBit::Writable, &[]);
+                let branch = BranchAt {
+                    store: weave.store("b"),
+                    branch: RawRefName::new("main"),
+                };
+                draft.brings(self.at.clone(), branch, of_project, WriteBit::Writable, &[]);
+                Ok(Planned::Plan(draft))
+            };
+            let writer = weave.writer();
+            let went = writer.write_planned(&planner, &weave.typed("write")).this;
+            assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
+        }
+    }
+
+    #[test]
+    fn one_that_is_not_to_be_signed_is_not_whatever_a_hook_makes_of_it_and_the_next_is() {
+        let (_dir, weave) = made();
+        let project = Project::made(&weave);
+        for clone in ["a", "b"] {
+            SIGNERS[0].signs_in(&weave, clone, SIGNERS[0].signs);
+        }
+        // Hooks are asked otherwise where a commit goes on one the branch isn't at yet.
+        for (by_hooks, is_at_it) in [(false, true), (true, true), (true, false)] {
+            let between = ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "between"];
+            let between = git(&project.at.0, &between);
+            let parent = if is_at_it { "HEAD" } else { &between };
+            if by_hooks {
+                project.hook("pre-commit", "echo 1 >> by-a-hook && git add by-a-hook");
+                project.hook("commit-msg", "echo 'by a hook' >> \"$1\"");
+            }
+            let is_signed = |at: &CheckoutAt| signature(&at.0).contains("stands");
+            project.commits_in_both(&weave, true, parent);
+            assert!(!is_signed(&project.at), "by hooks: {by_hooks}, {is_at_it}");
+            assert!(is_signed(&weave.member()));
+            let made = git(&project.at.0, &["show", "--format=%B", "HEAD"]);
+            assert_eq!(made.contains("by a hook"), by_hooks, "{made}");
+            assert_eq!(made.contains("by-a-hook"), by_hooks, "{made}");
+            project.commits_in_both(&weave, false, "HEAD");
+            assert!(is_signed(&project.at) && is_signed(&weave.member()));
+        }
+    }
+
     #[test]
     fn a_signer_that_fails_or_is_not_there_is_named_and_nothing_is_written_but_objects() {
         for signer in SIGNERS {

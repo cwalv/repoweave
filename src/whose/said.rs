@@ -184,6 +184,16 @@ pub(crate) fn stays(base: &Path, by: &[Hold], unknown: &[Doubt]) -> Vec<String> 
     said
 }
 
+/// The `commits` that nothing `names` but the log of a checkout or a store.
+pub(crate) fn only_its_log(names: &str, commits: &[CommitId]) -> String {
+    let ids: Vec<String> = commits.iter().map(|id| id.short().to_owned()).collect();
+    let count = counted(ids.len(), "commit");
+    format!(
+        "{count} that only its log still {names}: {}",
+        first_few(&ids)
+    )
+}
+
 pub(crate) fn staged(record: &GoneRecord) -> String {
     format!("marked for the next commit: {}", first_few(&record.staged))
 }
@@ -323,14 +333,7 @@ pub(crate) fn goes(label: &str, base: &Path, named: &[Noted]) -> Vec<String> {
                 to.display()
             )),
             Noted::OwnInStoreGoes(all) => own = Some(all),
-            Noted::LoggedGo(all) => {
-                let names: Vec<String> = all.iter().map(|id| id.short().to_owned()).collect();
-                let count = counted(names.len(), "commit");
-                had.push(format!(
-                    "{count} that only its log still named: {}",
-                    first_few(&names)
-                ));
-            }
+            Noted::LoggedGo(all) => had.push(only_its_log("named", all)),
             Noted::TagsGo(names) => {
                 let count = counted(names.len(), "tag");
                 had.push(format!("{count} of its own: {}", first_few(names)));

@@ -544,6 +544,8 @@ pub struct ToMake {
     pub tree: TreeId,
     pub parents: Vec<CommitId>,
     pub message: String,
+    /// Git is not to sign it, whatever is set.
+    pub unsigned: bool,
 }
 
 /// Commits that no checkout's files or index are touched for.

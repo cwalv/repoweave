@@ -110,6 +110,9 @@ struct Sync<'a> {
     /// held as the run began; none for a `--from`, which rewrites nothing.
     one_run: Option<crate::one_run_take::Recorded>,
     is_continued: bool,
+    /// Whoever moves a checkout then asks of its edits path by path, and a conflict
+    /// may stay open from one run to the next.
+    in_one_plan: bool,
 }
 
 impl Sync<'_> {
@@ -139,6 +142,39 @@ impl Sync<'_> {
             words.extend(recorded.stated.words());
         }
         words
+    }
+
+    /// Whether the plan takes each member to where its role has it.
+    fn plans_all_members(&self) -> bool {
+        let checkout = &self.ctx.checkout;
+        self.in_one_plan && matches!(checkout, crate::workspace::Checkout::Workweave { .. })
+    }
+
+    /// Whether the plan takes a member of `role` to its pin, wherever it stands now.
+    fn takes_to_its_pin(&self, role: Role) -> bool {
+        self.plans_all_members() && !matches!(role, Role::Owned | Role::Fork)
+    }
+
+    /// Whether `path` has no checkout in its place, which the plan makes then.
+    fn is_to_be_made(&self, path: &RepoPath) -> bool {
+        let dir = self.ctx.active_path().join(path.as_path());
+        self.plans_all_members() && !crate::git::store_path_in(&dir).exists()
+    }
+
+    /// Whether `member` is owned again and still on no branch, as the plan then takes
+    /// it onto its own.
+    fn takes_to_its_branch(
+        &self,
+        state: &crate::alignment::WorkspaceState,
+        member: &RepoPath,
+        entry: &RepoEntry,
+    ) -> bool {
+        let was = state.role_of(&self.branch, member);
+        let is_owned_again =
+            was.is_some_and(|was| self.takes_to_its_pin(was)) && !self.takes_to_its_pin(entry.role);
+        let dir = self.ctx.active_path().join(member.as_path());
+        let on = || self.views.on(&*vcs_for(entry.vcs_type), &dir);
+        is_owned_again && on().is_ok_and(|on| on.attached().is_none())
     }
 
     fn merging(&self) -> bool {
@@ -413,6 +449,7 @@ fn take(
                 jobs: 1,
                 one_run: take_in.one_run.clone(),
                 is_continued: true,
+                in_one_plan: false,
             };
             replay_reports(views, output, reported, &owner, ctx.active_path());
             act(&sync, &op, &take_in, output, reported)
@@ -461,18 +498,16 @@ fn feature_target(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn fresh(
-    views: &crate::views::Views,
-    ctx: &WorkspaceContext,
+/// What the typed sync takes in, and how its record has the feature land.
+fn asked<'a>(
+    views: &'a crate::views::Views,
+    ctx: &'a WorkspaceContext,
     project: ProjectName,
     dir: PathBuf,
     vcs: Box<dyn Vcs>,
     branch: String,
-    args: Args,
-    output: OutputMode,
-    reported: &mut Reported,
-) -> anyhow::Result<()> {
+    args: &Args,
+) -> anyhow::Result<(Sync<'a>, Option<Mode>)> {
     let name = crate::branch::named(vcs.as_ref(), &project, &dir, &branch)?;
     let record = crate::branch::recorded_value(vcs.as_ref(), views, &project, &dir, &name)?;
     if let Some(line) = crate::alignment::unseen_record_change(
@@ -565,8 +600,25 @@ fn fresh(
         jobs: args.jobs,
         one_run,
         is_continued: false,
+        in_one_plan: false,
     };
     refuse_taking_in_mid_operation(&sync)?;
+    Ok((sync, as_mode))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fresh(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    project: ProjectName,
+    dir: PathBuf,
+    vcs: Box<dyn Vcs>,
+    branch: String,
+    args: Args,
+    output: OutputMode,
+    reported: &mut Reported,
+) -> anyhow::Result<()> {
+    let (sync, as_mode) = asked(views, ctx, project, dir, vcs, branch, &args)?;
     let planned = plan(&sync, as_mode, &args.reset_to_target)?;
 
     let source_entries = manifest_at(sync.vcs.as_ref(), &sync.dir, &planned.source);
@@ -981,8 +1033,21 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         }
     };
     let head = views.head(vcs, dir)?.id().clone();
-    let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
+    // An answer to an open entry is in the file only, and nothing here goes by it yet.
+    let committed = sync
+        .in_one_plan
+        .then(|| manifest_at(vcs, dir, &head))
+        .flatten();
+    let ours = match committed {
+        Some(ours) => ours,
+        None => Manifest::from_path(&dir.join(Manifest::FILE_NAME))?,
+    };
     let our_lock = lock_at(vcs, dir, &head)?;
+    let state = crate::alignment::read_state(vcs, views, dir)?.state;
+    let by_role = ours.iter_entries().filter(|(path, entry)| {
+        sync.takes_to_its_pin(entry.role) || sync.takes_to_its_branch(&state, path, entry)
+    });
+    let by_role: BTreeSet<_> = by_role.map(|(path, _)| path.clone()).collect();
     let mut followed = Vec::new();
     if !resets.contains(&RepoOperand::Project(sync.project.clone())) {
         let named: Vec<RepoPath> = resets
@@ -991,6 +1056,12 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 RepoOperand::Member(path) => Some(path.clone()),
                 RepoOperand::Project(_) => None,
             })
+            .chain(by_role.iter().cloned())
+            .chain(
+                ours.iter_repo_paths()
+                    .filter(|path| sync.is_to_be_made(path))
+                    .cloned(),
+            )
             .collect();
         followed = crate::sync::judge_source_pins(
             &crate::pins::Following::of(
@@ -1080,17 +1151,39 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     let mut refusing = crate::one_run_take::Refusing::default();
     let mut as_own = BTreeSet::new();
     let mut members = Vec::new();
-    let took_in = crate::alignment::read_state(vcs, views, dir)?
-        .state
-        .took_in
-        .remove(&sync.branch)
-        .unwrap_or_default();
+    let took_in = state.took_in.get(&sync.branch).cloned().unwrap_or_default();
+    let entry_in = |of: Option<&Manifest>, path: &RepoPath| {
+        let entry = of.and_then(|of| of.get_entry(path));
+        entry.and_then(|entry| serde_json::to_value(entry).ok())
+    };
+    let is_dropped = |path: &RepoPath| {
+        theirs
+            .as_ref()
+            .is_some_and(|theirs| !theirs.contains_repo(path))
+    };
+    let is_as_it_was =
+        |path: &RepoPath| entry_in(Some(&ours), path) == entry_in(base_manifest.as_ref(), path);
+    // Wherever one stands that goes, the others are planned.
+    let goes = |path: &RepoPath| sync.plans_all_members() && is_dropped(path) && is_as_it_was(path);
     for (path, entry) in ours.iter_entries() {
         let mdir = sync.ctx.active_path().join(path.as_path());
         let mvcs = vcs_for(entry.vcs_type);
-        if !views.handle(&*mvcs, &mdir).is_ok() {
+        if goes(path) || !views.handle(&*mvcs, &mdir).is_ok() {
             continue;
         }
+        let own = RepoEntry {
+            role: Role::Owned,
+            ..entry.clone()
+        };
+        let entry = match by_role.contains(path) {
+            false => entry,
+            // One that is only read from now on is still taken in as owned, till a plan
+            // has taken it off its branch.
+            true => match views.on(&*mvcs, &mdir)?.attached() {
+                Some(on) if on.as_str() == sync.branch => &own,
+                _ => continue,
+            },
+        };
         let checked = crate::alignment::Member {
             path,
             entry,
@@ -1294,7 +1387,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         },
         &mut report,
     )?;
-    if project_act != Act::Nothing {
+    if project_act != Act::Nothing && !sync.in_one_plan {
         let authored =
             crate::activate::authored_paths(sync.ctx.active_path(), &sync.project, &ours);
         let not_authored = |edit: &Edit| edit.is_tracked() && !authored.contains(&edit.path);
@@ -1314,16 +1407,21 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             &label,
             &attached,
             &receiving,
-            true,
+            (true, sync.in_one_plan),
             &mut report,
         )?;
     }
     if !resets_project {
+        // One that is dropped and was changed here is asked about in `rwv.toml`, and
+        // keeps its pin until that is answered.
+        let mut judged = ours.clone();
+        judged
+            .retain_repos(|path, _| !(sync.in_one_plan && is_dropped(path) && !is_as_it_was(path)));
         crate::project_merge::judge_joined_pins(
             &crate::project_merge::MemberReach {
                 views,
                 root: sync.ctx.active_path(),
-                manifest: &ours,
+                manifest: &judged,
             },
             dir,
             "sync",
@@ -1484,7 +1582,7 @@ fn judge_push_branch(
     repo: &str,
     on: &RawRefName,
     receiving: &[CommitId],
-    project: bool,
+    (project, in_one_plan): (bool, bool),
     report: &mut Report,
 ) -> anyhow::Result<()> {
     let branch = on.clone();
@@ -1528,6 +1626,9 @@ fn judge_push_branch(
                 .by_verb("sync")
                 .judge(vcs),
         ),
+        // The push that is to follow waits for the answer where a conflict is open.
+        Relation::Diverged { .. } | Relation::Unrelated
+            if in_one_plan && crate::backup::rebased_from(vcs, views, dir, &branch, tip.id())? => {}
         Relation::Diverged { .. } | Relation::Unrelated => {
             let (ahead, behind) = views
                 .store_handle(vcs, dir)
@@ -1668,7 +1769,7 @@ fn plan_member(
             .is_ancestor(&pin, &head)?
         {
             member.act = Act::Merge(pin);
-            judge_member_moves(views, &member, &attached, report)?;
+            judge_member_moves(sync, &member, &attached, report)?;
         }
         return Ok(Some(member));
     }
@@ -1782,7 +1883,7 @@ fn plan_member(
         member.dropped =
             crate::lineage::new_work(mvcs, views, &mdir, &head, Some(&source), &BTreeSet::new())?;
         member.act = Act::Reset(source);
-        judge_member_moves(views, &member, &attached, report)?;
+        judge_member_moves(sync, &member, &attached, report)?;
         return Ok(Some(member));
     }
     let standing_at_source = source == head;
@@ -1950,11 +2051,11 @@ fn plan_member(
         path.as_str(),
         &attached,
         std::slice::from_ref(&source),
-        false,
+        (false, sync.in_one_plan),
         report,
     )?;
     if member.act != Act::Nothing {
-        judge_member_moves(views, &member, &attached, report)?;
+        judge_member_moves(sync, &member, &attached, report)?;
     }
     Ok(Some(member))
 }
@@ -2028,16 +2129,19 @@ pub(crate) fn patch_fact(
 /// What a member that moves needs judged: no edits, and its branch checked
 /// out nowhere else.
 fn judge_member_moves(
-    views: &crate::views::Views,
+    sync: &Sync<'_>,
     member: &Member,
     on: &RawRefName,
     report: &mut Report,
 ) -> anyhow::Result<()> {
+    let views = sync.views;
     let vcs = member.vcs.as_ref();
     let dir = &member.dir;
-    let held =
-        JudgedCheckout::here(&member.path, dir).held_by_edits(vcs, views, Counting::Tracked)?;
-    report.extend(held.map(|held| held.judge(vcs)));
+    if !sync.in_one_plan {
+        let held =
+            JudgedCheckout::here(&member.path, dir).held_by_edits(vcs, views, Counting::Tracked)?;
+        report.extend(held.map(|held| held.judge(vcs)));
+    }
     let branch = on.clone();
     let own = crate::path_spelling::CanonicalPath::of(dir);
     let elsewhere: Vec<PathBuf> = views
@@ -2315,7 +2419,12 @@ fn act(
         }
     }
     settle(sync, &pre_manifest, reported, output)?;
-    let hits = delivered_materialized_inputs(sync, take_in, &key);
+    let before = |vcs: &dyn Vcs, dir: &Path| {
+        let view = views.store(vcs, dir).ok()?;
+        view.saved_tip(&key).map(|tip| tip.id().clone())
+    };
+    let moves = |path: &RepoPath| take_in.moves(path);
+    let hits = delivered_materialized_inputs(views, sync.ctx, &sync.project, &moves, &before);
     if !hits.is_empty() {
         say(
             output,
@@ -3854,7 +3963,7 @@ fn align(
     changed: Option<&[RepoPath]>,
 ) -> anyhow::Result<()> {
     crate::test_pause::point("aligning-source");
-    let run = crate::update::align_after_sync(views, sync.ctx, sync.jobs, output, changed)?;
+    let run = crate::update::align_after_sync(views, sync.ctx, sync.jobs, output, (changed, true))?;
     reported.placements.extend(run.envelope.placements);
     run.tail
 }
@@ -3865,19 +3974,22 @@ fn align(
 /// weave root does not present the project, since nothing is materialized
 /// there to go stale.
 fn delivered_materialized_inputs(
-    sync: &Sync<'_>,
-    take_in: &TakeInRecord,
-    key: &SavepointKey,
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    project_name: &ProjectName,
+    moves: &dyn Fn(&RepoPath) -> bool,
+    before: &dyn Fn(&dyn Vcs, &Path) -> Option<CommitId>,
 ) -> Vec<(RepoKey, String)> {
-    let views = sync.views;
     use crate::integration::Integration;
-    let root = sync.ctx.active_path();
+    let (root, project_vcs) = (ctx.active_path(), project_vcs());
+    let project_dir = project_dir(root, project_name);
     let presented =
         crate::workspace::observe_root(root).and_then(|obs| obs.presented_project().cloned());
-    if presented.as_ref() != Some(&sync.project) {
+    if presented.as_ref() != Some(project_name) {
         return Vec::new();
     }
-    let Ok(project) = crate::manifest::Project::from_dir_skip_lock(&sync.dir, sync.project.clone())
+    let Ok(project) =
+        crate::manifest::Project::from_dir_skip_lock(&project_dir, project_name.clone())
     else {
         return Vec::new();
     };
@@ -3889,23 +4001,19 @@ fn delivered_materialized_inputs(
             .flat_map(|(integration, _)| integration.detection_manifests().iter().copied())
             .collect();
     let changed = |vcs: &dyn Vcs, dir: &Path| -> Vec<String> {
-        let Some(pre) = views
-            .store(vcs, dir)
-            .ok()
-            .and_then(|view| view.saved_tip(key))
-        else {
+        let Some(pre) = before(vcs, dir) else {
             return Vec::new();
         };
         match views.head(vcs, dir) {
-            Ok(head) if head != pre => views
+            Ok(head) if *head.id() != pre => views
                 .store_handle(vcs, dir)
-                .and_then(|store| store.history().changed_paths(pre.id(), head.id()))
+                .and_then(|store| store.history().changed_paths(&pre, head.id()))
                 .unwrap_or_default(),
             _ => Vec::new(),
         }
     };
     let mut hits = Vec::new();
-    let in_project = changed(sync.vcs.as_ref(), &sync.dir);
+    let in_project = changed(project_vcs.as_ref(), &project_dir);
     for file in [Manifest::FILE_NAME, LockFile::FILE_NAME] {
         if in_project.iter().any(|p| p == file) {
             hits.push((RepoKey::Project, file.to_owned()));
@@ -3914,7 +4022,7 @@ fn delivered_materialized_inputs(
     for (path, entry) in project
         .manifest
         .iter_entries()
-        .filter(|(path, _)| take_in.moves(path))
+        .filter(|(path, _)| moves(path))
     {
         let dir = root.join(path.as_path());
         if !dir.exists() {
@@ -4039,6 +4147,7 @@ pub(crate) fn reset_offer(
         jobs: 1,
         one_run: Some(one_run),
         is_continued: false,
+        in_one_plan: false,
     };
     let runs = plan(&sync, Some(as_mode), &[RepoOperand::Member(path.clone())]).is_ok();
     Some(ResetOffer {

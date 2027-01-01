@@ -1016,14 +1016,24 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Whether `branch` is published: its push target holds a remote-tracking
-/// copy of its name, as last fetched, whether or not it takes in from it.
+/// Whether `branch` is published.
 pub(crate) fn published(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &std::path::Path,
     branch: &crate::vcs::RawRefName,
 ) -> bool {
+    published_tip(vcs, views, dir, branch).is_some()
+}
+
+/// Where `branch` is published: the tip of the remote-tracking copy of its name
+/// its push target holds, as last fetched, whether or not it takes in from it.
+pub(crate) fn published_tip(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &std::path::Path,
+    branch: &crate::vcs::RawRefName,
+) -> Option<crate::vcs::ResolvedRevisionId> {
     let upstream = views
         .store(vcs, dir)
         .map(|view| view.takes_in_from(branch).cloned())
@@ -1033,12 +1043,13 @@ pub(crate) fn published(
         .store(vcs, dir)
         .map(|view| view.push_target(branch, upstream.as_ref().map(|u| &u.remote)))
     else {
-        return false;
+        return None;
     };
-    views
-        .store(vcs, dir)
-        .map(|view| view.copies_of(branch))
-        .is_ok_and(|copies| copies.iter().any(|copy| copy.remote == target))
+    let copies = views.store(vcs, dir).map(|view| view.copies_of(branch));
+    let mut copies = copies.ok()?.into_iter();
+    copies
+        .find(|copy| copy.remote == target)
+        .map(|copy| copy.tip)
 }
 
 /// Keep `head`, the tip of `branch` a rebase is about to rewrite, as a
@@ -1440,10 +1451,13 @@ pub(crate) fn drop_rebased<'a>(
     }
 }
 
-fn rebased_of(backup: &Backup, branch: &crate::vcs::RawRefName, tip: &CommitId) -> bool {
+fn is_rebased_of(backup: &Backup, branch: &crate::vcs::RawRefName) -> bool {
     backup.mark == Some(RestorePointMark::Rebased)
         && backup.source == crate::vcs::BackupSource::Branch(branch.clone())
-        && backup.tip.id() == tip
+}
+
+fn rebased_of(backup: &Backup, branch: &crate::vcs::RawRefName, tip: &CommitId) -> bool {
+    is_rebased_of(backup, branch) && backup.tip.id() == tip
 }
 
 /// Drop `branch`'s `rebased` restore point of `dir` holding `replaced`, the push
@@ -1501,9 +1515,7 @@ pub(crate) fn drop_rebased_of_branch(
     };
     for entry in listed {
         let backup = entry.backup;
-        let rebased_of_branch = backup.mark == Some(RestorePointMark::Rebased)
-            && backup.source == crate::vcs::BackupSource::Branch(branch.clone());
-        if !rebased_of_branch {
+        if !is_rebased_of(&backup, branch) {
             continue;
         }
         match crate::pins::stranded_by_dropping(vcs, views, dir, held, &[&backup]) {
@@ -1557,6 +1569,25 @@ pub(crate) fn rebased_holding(
                 .iter()
                 .any(|l| rebased_of(&l.backup, branch, push_tip))
         })
+}
+
+/// Whether a `rebased` restore point of `branch` in `dir` holds `push_tip` and
+/// every commit below it, whatever was committed on top before the rebase.
+pub(crate) fn rebased_from(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &std::path::Path,
+    branch: &crate::vcs::RawRefName,
+    push_tip: &CommitId,
+) -> Result<bool, crate::vcs::VcsError> {
+    let store = views.store_handle(vcs, dir)?;
+    for entry in views.listed_backups(vcs, dir, RemoteTracking::Counted)? {
+        let tip = entry.backup.tip.id();
+        if is_rebased_of(&entry.backup, branch) && store.history().is_ancestor(push_tip, tip)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

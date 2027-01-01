@@ -41,16 +41,17 @@ pub(crate) enum Taken {
     Stays(String),
 }
 
-/// What holds the primary's clone of `member`, its remotes told as last
-/// fetched. Of its tags those say nothing, so none is told of.
+/// What holds the primary's clone of `member`, or a workweave's checkout of it, as
+/// it stands now, its remotes told as last fetched. Of its tags those say nothing, so
+/// none is told of.
 pub(crate) fn holds_as_fetched(
     vcs: &dyn Vcs,
     views: &Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     member: &RepoPath,
+    leaving: Leaving,
 ) -> anyhow::Result<Vec<String>> {
-    let leaving = Leaving::MemberDeleted;
     let judged = read(vcs, views, ctx, project, member, leaving, true)?;
     Ok(judged.map(|judged| judged.holds).unwrap_or_default())
 }

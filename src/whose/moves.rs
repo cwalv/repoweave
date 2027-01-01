@@ -58,7 +58,7 @@ pub(crate) fn judged(
             Standing::Folder { files, .. } => {
                 paths.extend(files.iter().map(|file| path.join(file.as_bytes())));
             }
-            Standing::SameBytes => same.push(path.to_lossy()),
+            Standing::SameBytes => same.push(path.clone()),
             _ => {}
         }
         facts.standing.read(PathAt::new(&at, path), stands);

@@ -356,7 +356,7 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
             &project_aligner,
             &pushed.project_dir,
             &pushed.manifest,
-            false,
+            (false, crate::parallel::OutputMode::Text),
         );
         project_aligner.report_record_change(views, "push")?;
     }

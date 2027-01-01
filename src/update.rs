@@ -213,6 +213,9 @@ pub(crate) struct Flavor {
     pub(crate) verb: &'static str,
     pub(crate) carry_edits: bool,
     pub(crate) closes_the_run: bool,
+    /// Whether every member it isn't told of is where its entry has it, so that the
+    /// workspace counts as aligned by all of them.
+    pub(crate) all_are_there: bool,
 }
 
 impl Flavor {
@@ -220,6 +223,7 @@ impl Flavor {
         verb: "update",
         carry_edits: false,
         closes_the_run: true,
+        all_are_there: true,
     };
 }
 
@@ -291,6 +295,7 @@ pub(crate) fn align_carrying(
             verb,
             carry_edits: true,
             closes_the_run: selection.names_every_member(),
+            all_are_there: true,
         },
     )?
     .tail
@@ -358,6 +363,7 @@ pub(crate) fn align_after_landing(
             verb: "land",
             carry_edits: false,
             closes_the_run: false,
+            all_are_there: true,
         },
     )
 }
@@ -439,7 +445,7 @@ pub(crate) fn align_after_sync(
     ctx: &WorkspaceContext,
     jobs: usize,
     output: OutputMode,
-    moved: Option<&[RepoPath]>,
+    moved: (Option<&[RepoPath]>, bool),
 ) -> anyhow::Result<UpdateRun> {
     align_after(views, ctx, jobs, output, "sync", moved)
 }
@@ -447,14 +453,14 @@ pub(crate) fn align_after_sync(
 /// Align the project `ctx` is bound to after `verb` moved the project
 /// branch, as `rwv update` aligns them: every member, or only `moved` where
 /// the operation knows which members it moved, the workspace's state kept for
-/// every member either way.
+/// every member either way, where the operation says that all others are there.
 pub(crate) fn align_after(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     jobs: usize,
     output: OutputMode,
     verb: &'static str,
-    moved: Option<&[RepoPath]>,
+    (moved, all_are_there): (Option<&[RepoPath]>, bool),
 ) -> anyhow::Result<UpdateRun> {
     let selection = match moved {
         Some(moved) => MemberSelection::only(moved),
@@ -473,6 +479,7 @@ pub(crate) fn align_after(
             verb,
             carry_edits: false,
             closes_the_run: true,
+            all_are_there,
         },
     )
 }
@@ -688,8 +695,11 @@ fn update_members_for(
                 .push(PlacementOutput::new(rp, dir, *files));
         }
     }
-    let accepting =
-        aligned.failures.is_empty() && created.is_ok() && !left && selection.stores_state();
+    let accepting = aligned.failures.is_empty()
+        && created.is_ok()
+        && !left
+        && selection.stores_state()
+        && flavor.all_are_there;
     match accepting {
         true => aligner.report_accepted_record_change(views, flavor.verb)?,
         false => aligner.report_record_change(views, flavor.verb)?,
@@ -703,7 +713,7 @@ fn update_members_for(
             &aligner,
             &project_dir,
             &manifest,
-            true,
+            (true, output),
         );
         crate::alignment::store_state(
             crate::vcs::project_vcs().as_ref(),
@@ -725,11 +735,7 @@ fn update_members_for(
              (none was active)",
             flavor.verb
         );
-        if output == OutputMode::Text {
-            outln!("{msg}");
-        } else {
-            eprintln!("{msg}");
-        }
+        output.say(&msg);
         report
             .skipped
             .extend(crate::activate::activate_with_options(
@@ -902,11 +908,7 @@ fn materialize_workweave_members(
                     born.summary(),
                     crate::share::files_note(born.files),
                 );
-                if output == OutputMode::Text {
-                    outln!("{line}");
-                } else {
-                    eprintln!("{line}");
-                }
+                output.say(&line);
                 if let (OutputMode::Json, Some(files)) = (output, born.files) {
                     placements.push(PlacementOutput::new(repo_path, &slot, files));
                 }
@@ -1150,7 +1152,7 @@ pub(crate) fn bring_members(
             MemberStep::Failed(error) => {
                 let msg = format!("{error:#}");
                 let refusal = crate::refusal::kind_of(error).map(RefusalKind::token);
-                if output == OutputMode::Text {
+                if !output.is_json() {
                     eprintln!("rwv {verb}: error: {msg}");
                     for route in crate::refusal::routes(error) {
                         eprintln!("rwv explain {route}");
@@ -1175,7 +1177,7 @@ pub(crate) fn bring_members(
     // Summary (text mode only; JSON mode consumers check `status` fields).
     let total = succeeded + errors.len();
     if !errors.is_empty() {
-        if output == OutputMode::Text {
+        if !output.is_json() {
             eprintln!(
                 "rwv {verb}: {succeeded}/{total} repo(s) succeeded, {} failed:",
                 errors.len()
@@ -1317,13 +1319,7 @@ fn align_checkouts(
     });
     let mut run = AlignRun::default();
     let mut left = crate::diagnosis::Report::default();
-    let say = |line: String| {
-        if output == OutputMode::Text {
-            outln!("{line}");
-        } else {
-            eprintln!("{line}");
-        }
-    };
+    let say = |line: String| output.say(&line);
     for ((rp, _, _, dir), (result, files, moved)) in items.iter().zip(results) {
         run.changed |= moved;
         let (result, files) = match files {

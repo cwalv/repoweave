@@ -207,7 +207,7 @@ impl Stands {
             let (lines, found) =
                 aligner.blocked_beside(views, &member, plan, member.path, &behind.stale())?;
             let beside = Beside {
-                same: found.same,
+                same: found.same.iter().map(TreePath::to_lossy).collect(),
                 ..Beside::default()
             };
             Ok((behind, beside, lines))

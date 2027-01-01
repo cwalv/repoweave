@@ -7,7 +7,7 @@ use super::effects::Numbered;
 use super::{disk, entry, refused, NotWritten, Outcome, Run};
 use crate::manifest::RepoPath;
 use crate::plan::snapshot::Snapshot;
-use crate::plan::{LeadsTo, NewCommit, Plan, Planned};
+use crate::plan::{LeadsTo, NewCommit, NewCommits, Plan, Planned};
 use crate::tree_path::TreePath;
 use crate::vcs::{CommitId, FileChange, ToMake};
 use crate::whose::change::{CheckoutAt, Region};
@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 /// What was made for the last plan, which the next may lead to as well.
 #[derive(Default)]
 pub(super) struct Made {
-    of: Vec<NewCommit>,
+    of: NewCommits,
     commits: Vec<CommitId>,
 }
 
@@ -28,9 +28,9 @@ impl Run<'_, '_> {
         plan: Plan<C>,
         made: &mut Made,
     ) -> Outcome<Plan> {
-        if made.of != plan.to_make() {
+        if made.of != *plan.new_commits() {
             made.commits = self.make_all(&plan)?;
-            made.of = plan.to_make().to_vec();
+            made.of = plan.new_commits().clone();
         }
         match C::settled(plan, now, &made.commits).map_err(NotWritten::Unread)? {
             Planned::Plan(plan) => Ok(plan),
@@ -41,11 +41,11 @@ impl Run<'_, '_> {
 
     fn make_all<C: LeadsTo>(&self, plan: &Plan<C>) -> Outcome<Vec<CommitId>> {
         let mut made = Vec::new();
-        for (commit, at) in plan.to_make().iter().zip(plan.made_in()) {
+        for ((commit, unsigned), at) in plan.new_commits().each().zip(plan.made_in()) {
             if (self.writer.stopped)() {
                 return Err(refused("it was stopped"));
             }
-            let commit = self.make_one(commit, at, &made);
+            let commit = self.make_one((commit, unsigned), at, &made);
             made.push(commit.map_err(refused)?);
         }
         Ok(made)
@@ -53,7 +53,7 @@ impl Run<'_, '_> {
 
     fn make_one(
         &self,
-        commit: &NewCommit,
+        (commit, unsigned): (&NewCommit, bool),
         at: Option<&CheckoutAt>,
         made: &[CommitId],
     ) -> Result<CommitId, String> {
@@ -63,6 +63,7 @@ impl Run<'_, '_> {
             tree: commit.tree.planned.clone(),
             parents: parents.map(|parent| parent.once_made(made)).collect(),
             message: commit.message.clone(),
+            unsigned,
         };
         let pinned = self.pinned(commit, made)?;
         if !pinned.is_empty() {

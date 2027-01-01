@@ -6,6 +6,7 @@ use super::{
     RawRefName, RecordKey, Spelled, StoreView, Unknown,
 };
 use crate::alignment::Departure;
+use crate::tree_path::TreePath;
 use std::path::PathBuf;
 
 /// Where a bring puts the checkout.
@@ -95,7 +96,7 @@ pub struct OnTheWay {
     /// unasked.
     pub rwvs: Vec<String>,
     /// New files with the very bytes the move brings.
-    pub same: Vec<String>,
+    pub same: Vec<TreePath>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

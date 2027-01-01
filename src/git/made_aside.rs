@@ -141,7 +141,7 @@ impl MakesCommits for GitVcs {
             message: MessageFrom::New(commit.message),
             authorship: Authorship::Now,
         };
-        super::integrate::write_commit(dir, new)
+        super::integrate::write_commit(dir, new, !commit.unsigned)
     }
 }
 

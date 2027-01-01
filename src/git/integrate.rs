@@ -1478,9 +1478,11 @@ fn record_finished_outside(dir: &Path, private_dir: &Path) -> Result<(), VcsErro
     Ok(())
 }
 
+/// It is signed where git would sign it, and not even there unless it `may_sign`.
 pub(super) fn write_commit(
     run_in: &Path,
     commit: crate::vcs::NewCommit<'_>,
+    may_sign: bool,
 ) -> Result<CommitId, VcsError> {
     use crate::vcs::{Authorship, MessageFrom, TreeFrom};
     let scratch = super::Scratch::take(run_in)?;
@@ -1535,7 +1537,7 @@ pub(super) fn write_commit(
         args.extend(["-p".to_owned(), p.as_str().to_owned()]);
     }
     args.extend(["-F".to_owned(), "-".to_owned()]);
-    if GitVcs::signs_commits(run_in)? {
+    if may_sign && GitVcs::signs_commits(run_in)? {
         args.push("-S".to_owned());
     }
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();

@@ -177,8 +177,9 @@ fn tell_lines(owed: &[&After]) {
     }
 }
 
-/// Say which hooks of a command that is through didn't do what they were run for.
-pub(crate) fn tell_hooks(ended: &Ended) {
+/// Say which hooks of a command that is through didn't do what they were run for, and
+/// answer whether git would have ended with an error for one of them.
+pub(crate) fn tell_hooks(ended: &Ended) -> bool {
     let hook = |after: &&After| matches!(after.act.does, Does::Hook(_));
     let owed: Vec<&After> = ended.owed().filter(hook).collect();
     for After { act, did } in &owed {
@@ -186,11 +187,10 @@ pub(crate) fn tell_hooks(ended: &Ended) {
             continue;
         };
         eprintln!("[warning] core: {act}: {why}; what the command did stands");
-        if matches!(&act.does, Does::Hook(hook) if hook.call.counts()) {
-            crate::exit_status::something_stays();
-        }
     }
     tell_lines(&owed);
+    let counts = |it: &&After| matches!(&it.act.does, Does::Hook(hook) if hook.call.counts());
+    owed.iter().any(counts)
 }
 
 /// Say how a run that was cut short was ended.

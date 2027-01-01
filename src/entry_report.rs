@@ -354,11 +354,13 @@ pub(crate) fn report(
     aligner: &Aligner,
     project_dir: &Path,
     manifest: &Manifest,
-    relinking: bool,
+    (relinking, output): (bool, crate::parallel::OutputMode),
 ) -> Standing {
     let vcs = crate::vcs::project_vcs();
     let standing = standing(vcs.as_ref(), views, project_dir, aligner, manifest);
-    eprint!("{}", render(views, verb, ctx, aligner, &standing, false));
+    if output != crate::parallel::OutputMode::Quiet {
+        eprint!("{}", render(views, verb, ctx, aligner, &standing, false));
+    }
     if relinking {
         relink(views, verb, ctx, &standing);
     }

@@ -4,6 +4,7 @@
 use super::bracket::{Bracket, CheckoutHold, Intent, Marker, Standpoint};
 use super::carry_plan::write::{self, BracketFrame};
 use super::{path_standings, refresh_paths_if_left, GitVcs, Scratch};
+use crate::tree_path::TreePath;
 use crate::vcs::{
     Annotation, BackupName, BackupSource, BackupWitness, BringPlan, BringTo, Brought, CheckoutView,
     CommitId, CommitWhat, Committed, EditKind, EditsOutcome, EditsPolicy, Effect, Held, HeldWhy,
@@ -274,7 +275,7 @@ fn plan_move(
     let writes = changed_between(dir, &start, &target)?;
     let way = on_the_way(dir, seen, [&start, &target], None)?;
     let mut plan = plan_with(seen, to, Some(start), Some(target), writes, way.held);
-    plan.same = way.same;
+    plan.same = way.same.iter().map(TreePath::to_lossy).collect();
     Ok(plan)
 }
 

@@ -14176,7 +14176,7 @@ pub fn run_land(
     let views = &crate::views::Views::new();
     match output {
         OutputMode::Json => run_land_json(ctx, request),
-        OutputMode::Text => {
+        OutputMode::Text | OutputMode::Quiet => {
             let stdout_lock: Mutex<()> = Mutex::new(());
             let handler = TextHandler {
                 stdout_lock: &stdout_lock,

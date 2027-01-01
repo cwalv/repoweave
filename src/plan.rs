@@ -62,8 +62,8 @@ pub trait LeadsTo: Clone + Eq + fmt::Debug + fmt::Display + Into<Commit> {
     type ToMake: Clone + Eq + fmt::Debug;
     fn of(commit: Commit) -> Option<Self>;
     /// What a plan has to make at the least that is made after others.
-    fn to_make_after(before: &[NewCommit]) -> Self::ToMake;
-    fn listed(to_make: &Self::ToMake) -> &[NewCommit];
+    fn to_make_after(before: &NewCommits) -> Self::ToMake;
+    fn listed(to_make: &Self::ToMake) -> &NewCommits;
     /// `plan` once what it has to make is `made`.
     fn settled(
         plan: Plan<Self>,
@@ -82,10 +82,14 @@ impl LeadsTo for CommitId {
         }
     }
 
-    fn to_make_after(_: &[NewCommit]) {}
+    fn to_make_after(_: &NewCommits) {}
 
-    fn listed((): &()) -> &[NewCommit] {
-        &[]
+    fn listed((): &()) -> &NewCommits {
+        static NONE: NewCommits = NewCommits {
+            of: Vec::new(),
+            unsigned: BTreeSet::new(),
+        };
+        &NONE
     }
 
     fn settled(plan: Plan, _: &Snapshot<'_>, _: &[CommitId]) -> Result<Planned<Plan>, Unread> {
@@ -99,6 +103,22 @@ pub enum Commit {
     New(New),
 }
 
+/// The commits a plan has yet to be made, and the places among them of those that
+/// git is not to sign, whatever is set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewCommits {
+    of: Vec<NewCommit>,
+    unsigned: BTreeSet<usize>,
+}
+
+impl NewCommits {
+    /// Each with whether it stays unsigned.
+    pub(crate) fn each(&self) -> impl Iterator<Item = (&NewCommit, bool)> {
+        let all = self.of.iter().enumerate();
+        all.map(|(n, commit)| (commit, self.unsigned.contains(&n)))
+    }
+}
+
 /// One of the commits a plan has yet to be made, which only
 /// [`Draft::commit`] hands out. A plan made on top of another goes on counting
 /// where that one ends, so in both it's the same commit.
@@ -109,17 +129,17 @@ pub struct New {
 }
 
 impl LeadsTo for Commit {
-    type ToMake = Vec<NewCommit>;
+    type ToMake = NewCommits;
 
     fn of(commit: Commit) -> Option<Self> {
         Some(commit)
     }
 
-    fn to_make_after(before: &[NewCommit]) -> Vec<NewCommit> {
-        before.to_vec()
+    fn to_make_after(before: &NewCommits) -> NewCommits {
+        before.clone()
     }
 
-    fn listed(to_make: &Vec<NewCommit>) -> &[NewCommit] {
+    fn listed(to_make: &NewCommits) -> &NewCommits {
         to_make
     }
 
@@ -1313,9 +1333,16 @@ impl Draft<Commit> {
     /// A commit to be made after those it names, which are all here already.
     pub fn commit(&mut self, commit: NewCommit) -> Commit {
         let tree = commit.tree.planned.clone();
-        self.to_make.push(commit);
-        let n = self.to_make.len() - 1;
+        self.to_make.of.push(commit);
+        let n = self.to_make.of.len() - 1;
         Commit::New(New { n, tree })
+    }
+
+    /// As [`commit`](Self::commit), but one that git is not to sign: it is made anew
+    /// before it can be published, and signed then.
+    pub fn commit_unsigned(&mut self, commit: NewCommit) -> Commit {
+        self.to_make.unsigned.insert(self.to_make.of.len());
+        self.commit(commit)
     }
 }
 
@@ -2116,6 +2143,19 @@ impl Snapshot<'_> {
         Some(WhyNot::Refused(unnamed.unwrap_or(why)))
     }
 
+    /// The plan of these `calls`, `None` where none can be made of them. What this asks
+    /// isn't asked again for that.
+    pub fn plan_of<C: LeadsTo>(&self, calls: &dyn Fn(&mut Draft<C>)) -> Option<Plan<C>> {
+        let planned = following(self, &|_, mut draft| {
+            calls(&mut draft);
+            Ok(Planned::Plan(draft))
+        });
+        match planned {
+            Ok(Planned::Plan(following)) => Some(following.plan),
+            _ => None,
+        }
+    }
+
     fn leaves<C: LeadsTo>(&self, at: &CheckoutAt, changes: Vec<Change<C>>) -> Option<WhyNot> {
         let head = changes.into_iter().find_map(|change| match change {
             Change::Checkout(it) if it.at == *at => Some(it.head),
@@ -2655,6 +2695,10 @@ impl<C: LeadsTo> Plan<C> {
 
     /// Every commit to be made, those of the plans before it first.
     pub fn to_make(&self) -> &[NewCommit] {
+        &self.new_commits().of
+    }
+
+    pub(crate) fn new_commits(&self) -> &NewCommits {
         C::listed(&self.to_make)
     }
 
@@ -2727,8 +2771,8 @@ impl Plan<Commit> {
     /// The plan with the commits it led to, `made` in the order of
     /// [`to_make`](Self::to_make), and what they bring that wasn't planned.
     pub fn settled(self, weave: &Snapshot<'_>, made: &[CommitId]) -> Result<Planned<Plan>, Unread> {
-        if made.len() != self.to_make.len() {
-            let of = self.to_make.len();
+        if made.len() != self.to_make().len() {
+            let of = self.to_make().len();
             let why = format!("{} of {of} new commits are made", made.len());
             return Ok(Planned::Refused(why));
         }
@@ -3464,6 +3508,44 @@ mod tests {
             Ok(Planned::Plan(draft))
         });
         (first, made(second))
+    }
+
+    #[test]
+    fn a_commit_that_is_not_to_be_signed_stays_so_in_a_plan_on_top_and_in_both_as_one() {
+        let (_dir, weave) = weave();
+        let writer = weave.writer();
+        let now = writer.snapshot();
+        let words = |commits: &NewCommits| -> Vec<_> {
+            let each = commits.each();
+            each.map(|(commit, unsigned)| (commit.message.clone(), unsigned))
+                .collect()
+        };
+        let planner = |name: &'static str, unsigned: bool| {
+            let (weave, one) = (&weave, Commit::There(weave.commit("a", "one")));
+            move |_: &Snapshot<'_>, mut draft: Draft<Commit>| {
+                let new = new_commit(weave, "a", name, vec![one.clone()]);
+                let new = match unsigned {
+                    true => draft.commit_unsigned(new),
+                    false => draft.commit(new),
+                };
+                draft.moves(weave.branch("a", name), Some(new));
+                Ok(Planned::Plan(draft))
+            }
+        };
+        for unsigned in [true, false] {
+            let first = made(planned::<Commit>(&now, &planner("moves", unsigned)));
+            let after = now.after(&first);
+            let second = made(planned_after::<Commit>(&after, &planner("goes", !unsigned)));
+            let are = [("moves", unsigned), ("goes", !unsigned)];
+            let are = are.map(|(name, unsigned)| (name.to_owned(), unsigned));
+            assert_eq!(words(first.new_commits()), are[..1]);
+            assert_eq!(words(second.plan().new_commits()), are);
+            let other = made(planned::<Commit>(&now, &planner("moves", !unsigned)));
+            assert_eq!(first.to_make(), other.to_make());
+            assert_ne!(first.new_commits(), other.new_commits(), "it is made anew");
+            let both = made(first.and(&writer.snapshot(), second));
+            assert_eq!(words(both.new_commits()), are);
+        }
     }
 
     #[test]

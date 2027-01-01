@@ -9,7 +9,9 @@
 use crate::manifest::Manifest;
 use crate::op_state::OpVerb;
 use crate::op_state::{ManifestStop, ManifestStopKind, StopSides};
+use crate::path_spelling::shell_word;
 use crate::vcs::{Action, CommitId, ConflictSides, Vcs};
+use crate::workspace::rwv_line_for;
 use anyhow::Context;
 use std::path::Path;
 
@@ -79,8 +81,82 @@ pub(crate) const TAKE_WORKING: &str =
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EntryConflict {
     pub(crate) path: Vec<String>,
+    pub(crate) base: Option<toml::Value>,
     pub(crate) yours: Option<toml::Value>,
     pub(crate) incoming: Option<toml::Value>,
+}
+
+#[allow(
+    dead_code,
+    reason = "said by whoever works out commits that leave one open"
+)]
+impl EntryConflict {
+    pub(crate) fn repo(&self) -> Option<&str> {
+        match &self.path[..] {
+            [table, repo, ..] if table == "repositories" => Some(repo),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn said(&self, incoming: &str) -> String {
+        let told = self.told(incoming);
+        format!("rwv.toml: both sides changed {told}. Yours is used here until you answer")
+    }
+
+    pub(crate) fn name(&self) -> String {
+        match &self.path[..] {
+            [table, member, field] if table == "repositories" => format!("the {field} of {member}"),
+            path => entry_name(path),
+        }
+    }
+
+    /// The lines that answer with the incoming value and with mine, for the project at
+    /// `dir`. `None` where no command sets one of them.
+    pub(crate) fn answers(&self, dir: &Path) -> Option<[String; 2]> {
+        let words: Vec<_> = self.path.iter().map(|key| shell_word(key)).collect();
+        let path: Vec<_> = words.iter().map(|key| &**key).collect();
+        let is_removed = self.incoming.is_none() || self.yours.is_none();
+        let line = |value: &Option<toml::Value>| {
+            let to = value.as_ref().and_then(toml::Value::as_str).map(shell_word);
+            let args = match (&path[..], value) {
+                (["repositories", repo, key @ ("role" | "branch" | "url")], _) => {
+                    format!("member set-{key} {repo} {}", to?)
+                }
+                (["repositories", repo], None) => format!("member remove {repo}"),
+                (["repositories", _], Some(entry)) if is_removed => {
+                    format!("member add {}", shell_word(entry.get("url")?.as_str()?))
+                }
+                (["integrations", name, "enabled"], Some(is_on)) => {
+                    format!("integration set-enabled {name} {is_on}")
+                }
+                ([.., "history"], _) => {
+                    let of_repo = path.get(1).map(|repo| format!(" --repo {repo}"));
+                    let to = to.unwrap_or("--unset".into());
+                    format!("branch set-history {to}{}", of_repo.unwrap_or_default())
+                }
+                _ => return None,
+            };
+            Some(rwv_line_for(dir, &args))
+        };
+        Some([line(&self.incoming)?, line(&self.yours)?])
+    }
+
+    /// What each side made of it, the incoming one called `incoming`.
+    pub(crate) fn told(&self, incoming: &str) -> String {
+        let name = self.name();
+        let made = |side: &Option<toml::Value>| match side {
+            None => "removed".to_owned(),
+            Some(toml::Value::Table(_)) if self.base.is_none() => "added".to_owned(),
+            Some(toml::Value::Table(_)) => "changed".to_owned(),
+            Some(toml::Value::String(value)) => value.clone(),
+            Some(value) => value.to_string(),
+        };
+        format!(
+            "{name}: {incoming} {}, yours {}",
+            made(&self.incoming),
+            made(&self.yours)
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -291,6 +367,7 @@ impl Sides {
                 let (b, o, t) = (at(&base, &path), at(&yours, &path), at(&incoming, &path));
                 (o != t && t != b && o != b).then(|| EntryConflict {
                     path,
+                    base: b.cloned(),
                     yours: o.cloned(),
                     incoming: t.cloned(),
                 })

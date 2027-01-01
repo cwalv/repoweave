@@ -48,6 +48,18 @@ fn id_text(mark: Option<RestorePointMark>, hex: &str) -> String {
     }
 }
 
+/// The names a restore point of `tip` may have, of which it takes the first that
+/// is free or names `tip` already.
+fn names_for<'a>(
+    source: &'a BackupSource,
+    tip: &'a CommitId,
+    mark: Option<RestorePointMark>,
+) -> impl Iterator<Item = BackupName> + 'a {
+    let (source, full) = (source_component(source), tip.as_str());
+    (ID_WIDTH..=full.len())
+        .map(move |width| BackupName::new(format!("{source}/{}", id_text(mark, &full[..width]))))
+}
+
 fn slot(mark: Option<RestorePointMark>) -> bool {
     matches!(
         mark,
@@ -206,9 +218,7 @@ impl GitVcs {
         mark: Option<RestorePointMark>,
     ) -> Result<(BackupName, bool), VcsError> {
         let full = tip.id().as_str();
-        for width in ID_WIDTH..=full.len() {
-            let id = id_text(mark, &full[..width]);
-            let name = BackupName::new(format!("{}/{id}", source_component(source)));
+        for name in names_for(source, tip.id(), mark) {
             let held = Self::ref_tip(repo, &backup_ref(&name))?;
             if held.as_ref().is_none_or(|held| held == tip) {
                 return Ok((name, held.is_some()));

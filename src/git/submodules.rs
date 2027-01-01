@@ -1,10 +1,11 @@
 //! How the checkout of a submodule stands to the commit that is recorded, or is to
-//! be, and what keeps it from moving there. No remote is asked.
+//! be, and what keeps it from moving there. No remote is asked but by [`fetch`].
 
 use super::argv::{Argv, GitArg};
 use super::handle::open_store;
 use super::{
-    canonical_copy_of, carry_plan, git_command, is_held_by, read_now, topology, view, GitVcs,
+    canonical_copy_of, carry_plan, fetch_tags, git_command, is_held_by, read_now, topology, view,
+    GitVcs,
 };
 use super::{commit_id_printed, LOCAL_BRANCH_NAMESPACE};
 use super::{git_dir_link, GitDirLink};
@@ -103,6 +104,29 @@ pub(super) fn standing(dest: &Path, commit: &CommitId) -> Result<Option<NestedSt
             .and_then(view::marker)
             .and_then(StoppedKind::mid_operation),
     }))
+}
+
+/// Fetch what the remotes of `store` have, `commit` with it.
+pub(super) fn fetch(store: &Path, commit: &CommitId) -> Result<(), VcsError> {
+    let remotes = GitVcs::remote_names(store)?;
+    GitVcs::run(fetch_tags::following(&remotes), store)?;
+    if has(store, commit) {
+        return Ok(());
+    }
+    // A commit no branch or tag of the remote reaches is fetched by name,
+    // as `git submodule update` does, from whichever remote has it.
+    let mut last = None;
+    for remote in &remotes {
+        match GitVcs::run(["fetch", "--quiet", remote, commit.as_str()], store) {
+            Ok(_) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or(VcsError::command_failed(
+        vec!["fetch".into(), commit.as_str().to_owned()],
+        store,
+        "the submodule's repository has no remote to fetch from",
+    )))
 }
 
 /// By the second protocol a store gives a commit that none of its refs has. A

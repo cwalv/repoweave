@@ -215,6 +215,14 @@ pub struct Stored {
     pub baseline: BTreeMap<String, RepoEntry>,
 }
 
+impl WorkspaceState {
+    /// The role `member` had as the workspace was last aligned for `branch`.
+    pub(crate) fn role_of(&self, branch: &str, member: &RepoPath) -> Option<Role> {
+        let entry = self.stored.get(branch)?.entries.get(member.as_str())?;
+        Some(entry.role)
+    }
+}
+
 pub struct StateReading {
     pub state: WorkspaceState,
     pub corrupt: Option<String>,

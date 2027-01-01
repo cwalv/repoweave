@@ -1969,7 +1969,8 @@ fn act(
                 RepoKey::Project => None,
             }),
     );
-    let run = crate::update::align_after(views, here.ctx, 1, output, VERB, changed.as_deref());
+    let run =
+        crate::update::align_after(views, here.ctx, 1, output, VERB, (changed.as_deref(), true));
     let repos = savepoint_repos(here, &ours, &record);
     let run = run?;
     run.tail?;

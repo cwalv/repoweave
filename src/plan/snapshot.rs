@@ -4,7 +4,7 @@
 use super::clones::{Is, OfClone};
 use super::part::{part_in, FileThen, PartAt};
 use super::{
-    Between, Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommit, Otherwise, Plan,
+    Between, Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommits, Otherwise, Plan,
 };
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
@@ -252,7 +252,7 @@ pub struct Snapshot<'w> {
     clones_by_plan: Vec<OfClone>,
     /// The checkouts that they make or take away, as those.
     linked_by_plan: Vec<PathBuf>,
-    to_make: Vec<NewCommit>,
+    to_make: NewCommits,
 }
 
 /// `at` as every answer about it is kept: whichever way its store is spelled,
@@ -425,7 +425,7 @@ impl<'w> Snapshot<'w> {
             by_plan: BTreeSet::new(),
             clones_by_plan: Vec::new(),
             linked_by_plan: Vec::new(),
-            to_make: Vec::new(),
+            to_make: NewCommits::default(),
         }
     }
 
@@ -1107,11 +1107,11 @@ impl<'w> Snapshot<'w> {
             }
             after.by_plan.insert(change.thing());
         }
-        after.to_make = plan.to_make().to_vec();
+        after.to_make = plan.new_commits().clone();
         After(after)
     }
 
-    pub(super) fn to_make(&self) -> &[NewCommit] {
+    pub(super) fn to_make(&self) -> &NewCommits {
         &self.to_make
     }
 

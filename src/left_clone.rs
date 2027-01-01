@@ -5,6 +5,7 @@ use crate::manifest::{ProjectName, RepoPath};
 use crate::member_removal::holds_as_fetched;
 use crate::path_spelling::WirePath;
 use crate::vcs::Vcs;
+use crate::whose::change::Leaving;
 use crate::workspace::{Checkout, WorkspaceContext};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -72,7 +73,8 @@ impl LeftClone {
                 ..Self::holding(ctx, repo_path, &clone, Vec::new())
             });
         }
-        let holds = holds_as_fetched(vcs, views, ctx, project, repo_path)
+        let leaving = Leaving::MemberDeleted;
+        let holds = holds_as_fetched(vcs, views, ctx, project, repo_path, leaving)
             .unwrap_or_else(|e| vec![format!("what could not be read ({e:#})")]);
         Some(Self::holding(ctx, repo_path, &clone, holds))
     }

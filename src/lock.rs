@@ -1285,7 +1285,8 @@ impl Judging {
         }
         report_recorded(views, verb, ctx, project, &self.recorded);
         self.left.iter().for_each(|left| left.report(verb));
-        crate::entry_report::report(views, verb, ctx, &self.aligner, &dir, manifest, false);
+        let how = (false, crate::parallel::OutputMode::Text);
+        crate::entry_report::report(views, verb, ctx, &self.aligner, &dir, manifest, how);
         let mut report = Report::default();
         let lines = std::mem::take(&mut self.lines);
         if !lines.is_empty() {

@@ -68,6 +68,8 @@ pub enum OutputMode {
     Text,
     /// One pretty-printed envelope after the run completes.
     Json,
+    /// Nothing of what went well: the caller says that in its own words.
+    Quiet,
 }
 
 impl OutputMode {
@@ -76,6 +78,15 @@ impl OutputMode {
             OutputMode::Json
         } else {
             OutputMode::Text
+        }
+    }
+
+    /// Print `line`, which says what went well, where a person sees it.
+    pub(crate) fn say(self, line: &str) {
+        match self {
+            Self::Text => outln!("{line}"),
+            Self::Json => eprintln!("{line}"),
+            Self::Quiet => {}
         }
     }
 

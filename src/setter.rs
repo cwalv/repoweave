@@ -651,7 +651,9 @@ pub(crate) fn tried<T>(
             if let Some(ended) = &mut ended {
                 ended.left.splice(..0, went.left);
                 tell_left(ended);
-                tell_hooks(ended);
+                if tell_hooks(ended) {
+                    crate::exit_status::something_stays();
+                }
                 // What a tool didn't do is the caller's to tell.
                 let _ = writer.told(ended);
             }

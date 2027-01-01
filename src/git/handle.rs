@@ -302,7 +302,7 @@ impl StoreOps for GitStore {
         &self,
         commit: crate::vcs::NewCommit<'_>,
     ) -> Result<crate::vcs::CommitId, VcsError> {
-        super::integrate::write_commit(&self.run_in(), commit)
+        super::integrate::write_commit(&self.run_in(), commit, true)
     }
 
     fn compose_rewrites(

@@ -4893,35 +4893,7 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
 
     fn fetch(&self, module_data: &Path, submodule: &RecordedSubmodule) -> Result<(), VcsError> {
         let source = module_repository(module_data, submodule);
-        GitVcs::run(
-            fetch_tags::following(&GitVcs::remote_names(&source)?),
-            &source,
-        )?;
-        if module_data_holds(module_data, submodule) {
-            return Ok(());
-        }
-        // A commit no branch or tag of the remote reaches is fetched by name,
-        // as `git submodule update` does, from whichever remote has it.
-        let mut last = None;
-        for remote in GitVcs::remote_names(&source)? {
-            match GitVcs::run(
-                [
-                    "fetch",
-                    "--quiet",
-                    remote.as_str(),
-                    submodule.commit.as_str(),
-                ],
-                &source,
-            ) {
-                Ok(_) => return Ok(()),
-                Err(e) => last = Some(e),
-            }
-        }
-        Err(last.unwrap_or(VcsError::command_failed(
-            vec!["fetch".into(), submodule.commit.as_str().to_owned()],
-            source,
-            "the submodule's repository has no remote to fetch from",
-        )))
+        submodules::fetch(&source, &submodule.commit)
     }
 
     fn create(

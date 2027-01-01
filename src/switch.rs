@@ -371,7 +371,11 @@ impl ProjectMove<'_> {
             regenerable,
             generated: found.generated,
             rwvs: bytes_of(self.dir, &found.rwvs)?,
-            same: found.same,
+            same: found
+                .same
+                .iter()
+                .map(crate::tree_path::TreePath::to_lossy)
+                .collect(),
         })
     }
 }
