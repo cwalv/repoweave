@@ -135,7 +135,7 @@ fn the_op_lease_is_syncs_tool_and_not_a_verb_surface_mutex() {
 /// carry the list: dispatch's table, which every verb passes, and the verb
 /// that names another workweave than the one it runs in.
 const ADVISORY_REFUSAL_SITES: [(&str, usize); 2] =
-    [("cli/during_op.rs", 1), ("workweave/removal.rs", 1)];
+    [("cli/during_op.rs", 1), ("workweave/removal/planned.rs", 1)];
 
 /// **Which verbs advise and which exclude is enumerated HERE, where adding one
 /// reddens the enumeration.**

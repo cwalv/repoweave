@@ -61,6 +61,7 @@ impl Weave {
             .all(|repo| self.at(repo).join(".git").exists())
     }
 
+    #[cfg(all(unix, feature = "test-pause"))]
     fn branches(&self) -> usize {
         let branches = [APP, LIB, PROJECT].map(|repo| {
             let list = ["branch", "--list", "proj--seat"];
@@ -70,6 +71,7 @@ impl Weave {
     }
 
     /// What every restore point of `repo` has at `file`.
+    #[cfg(all(unix, feature = "test-pause"))]
     fn kept(&self, repo: &str, file: &str) -> Vec<String> {
         let clone = self.clone_of(repo);
         let points = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
@@ -338,6 +340,7 @@ fn a_folder_its_owner_cannot_list_stops_a_delete_until_the_line_told_is_run() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_big_file_a_pipe_and_a_socket_at_the_root_go_unread() {
+    use std::os::fd::AsRawFd;
     let weave = Weave::new();
     let dump = std::fs::File::create(weave.at("dump")).unwrap();
     dump.set_len(64 << 30).unwrap();
@@ -345,7 +348,10 @@ fn a_big_file_a_pipe_and_a_socket_at_the_root_go_unread() {
         .arg(weave.at("pipe"))
         .status();
     assert!(pipe.unwrap().success());
-    let _socket = std::os::unix::net::UnixListener::bind(weave.at("sock")).unwrap();
+    // The name of a socket may have some hundred bytes, and a folder here has more.
+    let seat = std::fs::File::open(weave.seat()).unwrap();
+    let socket = format!("/proc/self/fd/{}/sock", seat.as_raw_fd());
+    let _socket = std::os::unix::net::UnixListener::bind(socket).unwrap();
     let rwv = common::rwv_std();
     let mut limited = common::cleared_env::command("sh");
     limited
