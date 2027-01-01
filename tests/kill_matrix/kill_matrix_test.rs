@@ -2045,25 +2045,8 @@ const BEFORE_THE_RECORD: &[&str] = &[
     "fetch-under-claim",
 ];
 
-fn recorded(shape: &Shape, point: &str) -> bool {
-    !BEFORE_THE_RECORD.contains(&point) && !after_the_record(shape, point)
-}
-
-/// Shapes whose verb passes these points first once its record is gone:
-/// `rwv pull` aligns the members after it ends, as `rwv update` does, a move
-/// outside any operation that the verb run again finishes, and clones a
-/// member it adds with no branch, then brings it onto its own. A pull that
-/// resets its branch to the upstream advances the checkout inside its record
-/// first.
-const AFTER_THE_RECORD_IN: &[(&str, &str)] = &[
-    ("pull_merge_upstream", "advance-marked"),
-    ("pull_merge_upstream", "advance-moved"),
-    ("pull_merge_upstream_adding", "switch-marked"),
-    ("pull_merge_upstream_adding", "switch-moved"),
-];
-
-fn after_the_record(shape: &Shape, point: &str) -> bool {
-    AFTER_THE_RECORD.contains(&point) || AFTER_THE_RECORD_IN.contains(&(shape.id, point))
+fn recorded(point: &str) -> bool {
+    !BEFORE_THE_RECORD.contains(&point) && !AFTER_THE_RECORD.contains(&point)
 }
 
 /// Points a verb passes once its operation record is gone: a kill there
@@ -2226,11 +2209,11 @@ fn rerun(shape: &Shape) -> Vec<Step> {
 }
 
 fn continued(shape: &Shape, phase: Phase, point: &str) -> Vec<Step> {
-    if after_the_record(shape, point) {
+    if AFTER_THE_RECORD.contains(&point) {
         return converged(shape, point);
     }
     let mut steps = Vec::new();
-    if !recorded(shape, point) {
+    if !recorded(point) {
         steps.extend(rerun(shape));
         steps.extend(kept_by_a_reset(shape));
         steps.extend(left_clone_cleared(shape));
@@ -2347,14 +2330,14 @@ fn aborted_keeping(
     in_target: bool,
     kept: &'static [&'static str],
 ) -> Vec<Step> {
-    let ends = if recorded(shape, point) {
+    let ends = if recorded(point) {
         Exit::Succeeds
     } else {
         Exit::refuses_kind(RefusalKind::NoOpRecorded)
     };
     let mut steps = Vec::new();
     let mut ender = Step::rwv(&typed_at, &["abort"]);
-    if in_target && recorded(shape, point) {
+    if in_target && recorded(point) {
         match in_the_target(shape, point) {
             InTheTarget::Ends => {}
             InTheTarget::NotYet => {
@@ -3102,14 +3085,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "advance-marked",
-        cells: &[("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_merge_upstream", Start), ("pull_reset_to_upstream", Start), ("sync_linear_following", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_reset_to_upstream", Start), ("land_adding_a_member", Start), ("land_putting_a_pin_back", Start)],
+        cells: &[("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_reset_to_upstream", Start), ("sync_linear_following", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_reset_to_upstream", Start), ("land_adding_a_member", Start), ("land_putting_a_pin_back", Start)],
         same_as: &["land_taken_own", "land_for_one_run", "land_linear_waiting"],
         timing_dependent: false,
-        elsewhere: "a checkout's branch moved with its files, by a landing's target fast-forward, a pull that takes its upstream in, a sync that follows its target, or an update that resets a branch to its upstream keeping its tip; no other shape advances a checkout.",
+        elsewhere: "a checkout's branch moved with its files, by a landing's target fast-forward, a pull that resets its branch to its upstream, a sync that follows its target, or an update that resets a branch to its upstream keeping its tip; no other shape advances a checkout.",
     },
     Row {
         point: "advance-moved",
-        cells: &[("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_merge_upstream", Start), ("pull_reset_to_upstream", Start), ("sync_linear_following", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_reset_to_upstream", Start), ("land_adding_a_member", Start), ("land_putting_a_pin_back", Start)],
+        cells: &[("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_reset_to_upstream", Start), ("sync_linear_following", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_reset_to_upstream", Start), ("land_adding_a_member", Start), ("land_putting_a_pin_back", Start)],
         same_as: &["land_taken_own", "land_for_one_run", "land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "as advance-marked.",
@@ -3179,14 +3162,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "switch-marked",
-        cells: &[("land_linear_carrying", Start), ("pull_merge_upstream_adding", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
+        cells: &[("land_linear_carrying", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "reached by a checkout moved onto another branch: an update does it without recording an operation, held by tests/sync/keyless_recovery_test.rs, a carry puts the checkout it replayed in back on its branch, and a member a pull adds is born by a clone with no branch brought onto its own.",
+        elsewhere: "reached by a checkout moved onto another branch: an update does it without recording an operation for a member on a branch without a commit, held by tests/sync/keyless_recovery_test.rs, and a carry puts the checkout it replayed in back on its branch.",
     },
     Row {
         point: "switch-moved",
-        cells: &[("land_linear_carrying", Start), ("pull_merge_upstream_adding", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
+        cells: &[("land_linear_carrying", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as switch-marked.",
@@ -3197,6 +3180,13 @@ pub(super) const POINTS: &[Row] = &[
         same_as: &[],
         timing_dependent: false,
         elsewhere: "reached by `rwv switch` and `rwv branch create` where a file makes room for what comes, before anything is written; tests/weave/branch_create_whole_test.rs and tests/weave/switch_whole_test.rs edit that file there.",
+    },
+    Row {
+        point: "split-judged",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached by `rwv member split-branch` alone, before anything is written; tests/weave/member_split_branch_test.rs commits on the shared branch there.",
     },
     Row {
         point: "setaside-backup",
@@ -4017,7 +4007,7 @@ fn endings(shape: &Shape, phase: Phase, point: &str) -> Vec<Ending> {
         return vec![Ending::Rerun];
     }
     if already_ended(shape, point)
-        || after_the_record(shape, point)
+        || AFTER_THE_RECORD.contains(&point)
         || ALIGNED_AFTER_THE_RELOCK.contains(&(shape.id, point))
     {
         return vec![Ending::Continue];
@@ -4297,7 +4287,7 @@ fn every_operation_shape_has_a_cell_where_its_abort_starts() {
 fn every_shape_aborts_and_continues_once_after_a_doctor_fix_elsewhere() {
     for shape in operations() {
         let point = doctor_elsewhere_point(shape);
-        assert!(recorded(shape, point), "{}", shape.id);
+        assert!(recorded(point), "{}", shape.id);
         let after_doctor: Vec<_> = cell_runs(shape)
             .into_iter()
             .filter(|(_, _, ending)| {
@@ -4476,7 +4466,7 @@ fn a_host_that_makes_no_namespace_builds_each_cells_fixture() {
     ])
     .env(
         "KILL_MATRIX_ONLY",
-        "pull_merge_upstream killed at advance-moved",
+        "pull_reset_to_upstream killed at advance-moved",
     )
     .env("RWV_KILL_MATRIX_UNSHARE", "/nonexistent/unshare")
     .env_remove("RWV_KILL_MATRIX_FIXTURES")

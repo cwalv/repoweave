@@ -6454,7 +6454,7 @@ pub fn detached_review_lib_fix() -> Scenario {
             }),
             Step::commit(&ww("rv"), Repo::Lib, "lib-fix"),
             Step::rwv(&ww("rv"), &["update"])
-                .expect(Exit::Succeeds)
+                .expect(Exit::Code(3))
                 .claim(Claim::OutputContains("detached with unpushed commits"))
                 .claim(Claim::OutputContains("branch <name> <sha>")),
             Step::git(&ww("rv"), Repo::Lib, &["branch", "lib-fix-branch"]),
