@@ -2506,21 +2506,6 @@ mod tests {
         assert!(copied.unwrap().success());
     }
 
-    /// Lead the checkouts of the clones "b" and "keeps" in `copy` to them, by hand: `git worktree
-    /// repair` can write in the weave it was copied from.
-    fn lead_checkouts(weave: &Weave, copy: &Weave) {
-        let [from, to] = [weave, copy].map(|of| crate::path_spelling::resolve(&of.dir).unwrap());
-        let records = ["b", "keeps"].map(|clone| to.join(clone).join(".git/worktrees"));
-        let records = records.iter().flat_map(|at| std::fs::read_dir(at).unwrap());
-        for record in records {
-            let record = record.unwrap().path();
-            let text = std::fs::read_to_string(record.join("gitdir")).unwrap();
-            let link = to.join(Path::new(text.trim()).strip_prefix(&from).unwrap());
-            std::fs::write(record.join("gitdir"), format!("{}\n", link.display())).unwrap();
-            std::fs::write(link, format!("gitdir: {}\n", record.display())).unwrap();
-        }
-    }
-
     /// Those a plan made, the new branch of one, and the one that moved.
     const LED_TO_THE_FIRST: usize = 4 + MOVED;
 
@@ -2855,9 +2840,9 @@ mod tests {
                 ),
                 "{not_back:?}"
             );
-            copy.link_member();
-            if !outside {
-                lead_checkouts(&weave, &copy);
+            match outside {
+                true => copy.link_member(),
+                false => copy.leads_to_itself(&weave.dir),
             }
             let undo = writer
                 .taking_back(kept[0].as_ref().unwrap())

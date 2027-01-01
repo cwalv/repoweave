@@ -304,7 +304,11 @@ next = 0
             git(&weave.dir.join("notes"), &[&args[..], storage].concat());
             weave.has_git_track_the_notes();
             std::fs::remove_file(weave.note("made")).unwrap();
-            weave.mark();
+            weave.marker(&weave.dir).write(&weave.seat()).unwrap();
+            weave.leads_to_itself(&weave.dir);
+            for (file, text) in weave.links(&weave.dir.join("moves")) {
+                std::fs::write(file, text).unwrap();
+            }
             weave
         }
 
@@ -401,23 +405,36 @@ next = 0
             );
         }
 
-        fn lead_linked(&self) {
-            let dir = crate::path_spelling::CanonicalPath::of(&self.dir).into_path_buf();
-            let slashed = |at: PathBuf| at.display().to_string().replace('\\', "/");
-            let with_more = Self::WITH_MORE.map(|name| (name, name));
-            let all = Self::LINKED.into_iter().chain(Self::IN_A_ROOT);
-            for (name, at) in all.chain(with_more) {
-                let record = dir.join("b/.git/worktrees").join(name);
-                if !record.is_dir() {
+        /// Have every checkout and every record here that leads into `first`, which this
+        /// is a copy of, lead to the same place in this one. One that led out of it would
+        /// have its index and its hold there, shared with every other copy.
+        pub(crate) fn leads_to_itself(&self, first: &Path) {
+            use crate::path_spelling::CanonicalPath;
+            let [here, first] = [&self.dir, first].map(CanonicalPath::of);
+            let is_record = |file: &Path| {
+                let of = file.parent().and_then(Path::parent);
+                file.ends_with("gitdir") && of.is_some_and(|of| of.ends_with("worktrees"))
+            };
+            let mut links = below(&self.dir);
+            links.retain(|file| file.ends_with(".git") || is_record(file));
+            for link in links {
+                let text = std::fs::read_to_string(&link).unwrap();
+                let (says, to) = match text.strip_prefix("gitdir: ") {
+                    Some(to) => ("gitdir: ", to),
+                    None => ("", &*text),
+                };
+                let to = Path::new(to.trim_end());
+                let led = crate::path_spelling::by_name(&link.parent().unwrap().join(to));
+                let within = if to.is_relative() { &here } else { &first };
+                let inside = CanonicalPath::of(&led).into_path_buf();
+                let Ok(inside) = inside.strip_prefix(within.as_path()) else {
+                    panic!("{} leads out of the copy: {text}", link.display());
+                };
+                if to.is_relative() {
                     continue;
                 }
-                let link = dir.join(at).join(".git");
-                if link.is_file() {
-                    let text = format!("gitdir: {}\n", slashed(record.clone()));
-                    std::fs::write(&link, text).unwrap();
-                }
-                let text = format!("{}\n", slashed(link));
-                std::fs::write(record.join("gitdir"), text).unwrap();
+                let to = here.as_path().join(inside).display().to_string();
+                std::fs::write(link, format!("{says}{}\n", to.replace('\\', "/"))).unwrap();
             }
         }
 
@@ -636,19 +653,6 @@ next = 0
             self.dir.join("seat")
         }
 
-        fn mark(&self) {
-            self.marker(&self.dir).write(&self.seat()).unwrap();
-            let moves = ["moves", "new/owner/moves"].map(|at| self.dir.join(at));
-            let stands = moves.iter().find(|at| at.join(".git").exists()).unwrap();
-            self.lead_links(stands);
-            let walks = ["walks", "new/walks"].map(|at| self.dir.join(at));
-            let stands = walks.iter().find(|at| at.join(".git").exists()).unwrap();
-            for (file, text) in self.links_of_walks(stands) {
-                std::fs::write(file, text).unwrap();
-            }
-            self.lead_linked();
-        }
-
         /// One that moves, with checkouts linked to it in it and beside it, one
         /// brought aside, one that goes, and one that stays, whose checkout moves with
         /// another one in it. Each has a file git ignores, and to what is ready to
@@ -711,14 +715,8 @@ next = 0
             links
         }
 
-        /// Write what leads the checkouts of the clone `moves` to it at `at`, and
-        /// it to them: one of them is linked by relative paths.
-        fn lead_links(&self, at: &Path) {
-            for (file, text) in self.links(at) {
-                std::fs::write(file, text).unwrap();
-            }
-        }
-
+        /// What leads the checkouts of the clone `moves` to it at `clone`, and it to
+        /// them: one of them is linked by relative paths.
         pub(crate) fn links(&self, clone: &Path) -> Vec<(PathBuf, String)> {
             let clone = crate::path_spelling::CanonicalPath::of(clone).into_path_buf();
             let dir = crate::path_spelling::CanonicalPath::of(&self.dir).into_path_buf();
@@ -768,8 +766,8 @@ next = 0
             let copied = Weave {
                 dir: dir.to_path_buf(),
             };
-            copied.mark();
-            copied.link_member();
+            copied.marker(&copied.dir).write(&copied.seat()).unwrap();
+            copied.leads_to_itself(&self.dir);
             copied
         }
 
