@@ -339,6 +339,7 @@ fn what_the_plan_of_a_lock_leaves_is_named_and_the_run_ends_with_3() {
     let w = two_members();
     let lib = member(&w, LIB);
     commit_in(&lib, "closed.txt");
+    git_in(&lib, &["update-index", "--assume-unchanged", "closed.txt"]);
     std::fs::write(lib.join("closed.txt"), "edited").unwrap();
     let (before, from) = before_lib_and_from_it(&w);
     let changed = before + &from.replacen("role = \"owned\"", "role = \"reference\"", 1);
