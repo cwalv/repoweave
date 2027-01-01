@@ -569,7 +569,7 @@ Re-running sync will not prune it. Once nothing in it is needed, remove it with:
   rwv member remove local/owner/extra --delete
 ```
 
-**Exit codes:** `0` when the sync completes or has nothing to take in; `1` when it refuses, stops on a conflict (op record kept; `--continue` or `rwv abort`), or completes with a checkout it could not prune (op record cleared); `3` under `--recurse` when a branch of the tree did not take in its target, each listed at the end. Under `--json` the envelope's `complete` field tells a stopped sync from a completed one.
+**Exit codes:** `0` when the sync completes or has nothing to take in; `1` when it refuses or stops on a conflict (op record kept; `--continue` or `rwv abort`); `3` when it completes and leaves the checkout of a dropped member where it is, for what it holds (op record cleared), and under `--recurse` when a branch of the tree did not take in its target, each listed at the end. Under `--json` the envelope's `complete` field tells a stopped sync from a completed one.
 
 ### `rwv fetch [...]`
 

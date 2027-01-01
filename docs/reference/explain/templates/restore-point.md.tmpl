@@ -168,9 +168,12 @@ Restore point restore schema: {{MSG:backup_restore_schema}}
 
 ## Exit codes
 
-- `0` — listed, dropped or pruned (including nothing to do).
-- non-zero — a refusal (the pin rule, an operation in progress), a repo whose
-  restore points could not be read, or a drop that failed partway.
+- `0` — listed, dropped, pruned or restored (including nothing to do).
+- `1` — a refusal (the pin rule, an operation in progress, a name that neither
+  the restore point nor the repo has), a repo whose restore points could not be
+  read, or a drop that failed partway.
+- `3` — a restore that left something as it stands, each named with why;
+  everything else is restored.
 
 ## Examples
 
