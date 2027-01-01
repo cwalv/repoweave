@@ -880,6 +880,8 @@ impl fmt::Display for After {
 mod tests {
     #[cfg(unix)]
     mod hooks;
+    #[cfg(unix)]
+    mod sends;
 
     use super::*;
     use crate::owned_state::LedgerClaim;

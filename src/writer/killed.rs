@@ -39,6 +39,7 @@ mod tests {
     mod outputs;
     mod quick;
     mod restored;
+    mod sends;
     mod side_by_side;
     mod submodules;
     mod switched;
@@ -95,6 +96,7 @@ mod tests {
     const LED_BACK: &str = "led back ";
     const HANDED_OVER: &str = "handed over ";
     const DRIFTED: &str = "drifted to ";
+    const SENDS: &str = "sends side by side";
     const RESTORED: &str = "restored ";
     const LOCKED: &str = "locked";
     const MOVES: &str = "a clone and a checkout move";
@@ -340,6 +342,9 @@ mod tests {
             let says = "echo \"${RWV_WRITING-nothing}\" > told";
             tool.args = vec!["-c".to_owned(), says.to_owned()];
             return weave.plan(|draft| draft.runs(tool.clone(), "type it", Vec::new()));
+        }
+        if name == SENDS {
+            return sends::tests::plan(weave);
         }
         if name == FETCH {
             let two = weave.commit("a", "two");
