@@ -416,6 +416,26 @@ fn a_pin_the_primarys_clone_lacks_is_named_and_a_set_mode_ends_in_3() {
 }
 
 #[test]
+fn a_set_mode_leaves_a_member_on_a_branch_without_a_commit_which_an_update_brings() {
+    let weave = Weave::new();
+    weave.done(&["branch", "create", "feat"]);
+    git_in(weave.lib(), &["switch", "-q", "--orphan", "scratch"]);
+
+    let said = weave.ends_in_3(&["branch", "set-mode", "feat", "declared"]);
+
+    assert!(
+        said.contains(&format!("left as it stands: {LIB}")),
+        "{said}"
+    );
+    assert!(said.contains("has no commit yet"), "{said}");
+    assert_eq!(weave.on(), ["feat", "main", "scratch"], "{said}");
+
+    let said = weave.done(&["update"]);
+
+    assert_eq!(weave.on(), ["feat", "main", "main"], "{said}");
+}
+
+#[test]
 fn a_branch_that_is_checked_out_has_its_members_come_along() {
     let weave = Weave::with_feat();
     git_in(weave.project(), &["switch", "-q", "feat"]);

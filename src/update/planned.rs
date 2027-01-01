@@ -4,7 +4,7 @@
 use super::{MemberOutcomeOutput, MemberOutcomeStatus, UpdateJsonOutput, UPDATE_SCHEMA_URL};
 use crate::activate::ActivateOptions;
 use crate::alignment::planned::{tells_made, Says};
-use crate::alignment::{Accounting, Aligner};
+use crate::alignment::{Accounting, Aligner, Member};
 use crate::diagnosis::{FactOutput, Report};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::member_selection::MemberSelection;
@@ -153,9 +153,9 @@ impl Updating<'_> {
         .carrying_edits())
     }
 
-    /// Bring what no plan can make: the clones that aren't there, and the checkouts
-    /// that are gone and that a clone still has a record of. Nothing comes where the
-    /// run is refused.
+    /// Bring what no plan can make: the clones that aren't there, the checkouts that are
+    /// gone and that a clone still has a record of, and the commit of a member on a
+    /// branch without one. Nothing comes where the run is refused.
     fn brings(&self, moving: &Moves<'_>, views: &Views) -> anyhow::Result<Brought> {
         let (ctx, mut brought) = (moving.ctx, Brought::default());
         let (root, primary) = (ctx.active_path(), ctx.primary_path());
@@ -166,14 +166,20 @@ impl Updating<'_> {
         let (manifest, lock) = project_files(moving.vcs, views, moving.dir)?;
         let lock = lock.as_ref();
         super::warns_of_orphans(self.verb, &manifest, lock);
-        let absent = manifest.iter_entries();
-        let absent: Vec<_> = absent
-            .filter(|(member, entry)| self.covers(member, entry.role) && is_absent(member))
-            .collect();
-        if absent.is_empty() {
+        let covered = manifest.iter_entries();
+        let covered = covered.filter(|(member, entry)| self.covers(member, entry.role));
+        let (absent, present): (Vec<_>, Vec<_>) =
+            covered.partition(|(member, _)| is_absent(member));
+        let is_without_a_commit = |(member, entry): &(&RepoPath, &RepoEntry)| {
+            let (vcs, at) = (vcs_for(entry.vcs_type), root.join(member.as_path()));
+            let on = Views::new().on(vcs.as_ref(), &at);
+            on.is_ok_and(|on| on.commit().is_none())
+        };
+        let without_a_commit: Vec<_> = present.into_iter().filter(is_without_a_commit).collect();
+        if absent.is_empty() && without_a_commit.is_empty() {
             return Ok(brought);
         }
-        self.aligner(moving, views)?;
+        let aligner = self.aligner(moving, views)?;
         brought.is_read_anew = true;
         let (no_clone, gone): (Vec<_>, Vec<_>) = absent
             .into_iter()
@@ -194,6 +200,12 @@ impl Updating<'_> {
             match self.comes_back(moving, of, lock) {
                 Ok(has_come) => brought.has_come |= has_come,
                 Err(why) => brought.stay.push(Stay::of(of.0, &why).has_none()),
+            }
+        }
+        for of in without_a_commit {
+            match gets_a_commit(&aligner, root, of, lock) {
+                Ok(has_come) => brought.has_come |= has_come,
+                Err(why) => brought.stay.push(Stay::of(of.0, &why)),
             }
         }
         Ok(brought)
@@ -340,6 +352,31 @@ impl Updating<'_> {
         };
         entries.map(of).collect()
     }
+}
+
+/// Lead a member off a branch without a commit, on which a clone stands that an earlier
+/// release was killed in, and which no plan leads away from. `false` where something
+/// holds it there, which is told of where the members are judged.
+fn gets_a_commit(
+    aligner: &Aligner,
+    root: &Path,
+    (path, entry): (&RepoPath, &RepoEntry),
+    lock: Option<&LockFile>,
+) -> anyhow::Result<bool> {
+    let (vcs, dir) = (vcs_for(entry.vcs_type), &root.join(path.as_path()));
+    let (vcs, views) = (vcs.as_ref(), &Views::new());
+    let member = Member {
+        path,
+        entry,
+        dir,
+        vcs,
+    };
+    if aligner.stand_in(views, &member).is_some() {
+        return Ok(false);
+    }
+    let plan = aligner.plan(views, &member, lock)?;
+    aligner.apply(views, &member, &plan, path)?;
+    Ok(views.on(vcs, dir)?.commit().is_some())
 }
 
 /// The weave's only project, where the weave presents none: also where the command

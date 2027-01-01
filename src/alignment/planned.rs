@@ -23,6 +23,7 @@ use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
 use crate::workspace::WorkspaceContext;
 use crate::workweave::{Materialized, Relink};
 use crate::writer::Ended;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -255,13 +256,14 @@ impl Stands {
         asking: &Snapshot<'_>,
         of: (&Aligner, &ProjectName),
     ) -> Option<String> {
+        let failed = RefCell::new(None);
         let leads = |draft: &mut Draft<Commit>| {
-            // What fails here fails once more where it is planned.
-            let _ = self.leads(views, (asking, draft), of, &mut Came::default());
+            let led = self.leads(views, (asking, draft), of, &mut Came::default());
+            failed.replace(led.err().map(|why| format!("{why:#}")));
         };
         match asking.why_not(&CheckoutAt(self.dir.clone()), &leads) {
             Some(WhyNot::Refused(why)) => Some(why),
-            _ => None,
+            _ => failed.take(),
         }
     }
 

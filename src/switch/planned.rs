@@ -481,17 +481,6 @@ impl Moves<'_> {
             one.is = Is::Staying(Stay::of(path, &why.into()));
             return Ok(one);
         }
-        let on = views.on(vcs, &dir)?;
-        let views = match on.commit().is_some() || !self.leaves_behind {
-            true => views,
-            // No plan leads away from a branch without a commit, on which a clone stands
-            // that an earlier release was killed in.
-            false => {
-                let plan = aligner.plan(&views, &member, lock)?;
-                aligner.apply(&views, &member, &plan, path)?;
-                Views::new()
-            }
-        };
         let plan = |member: &Member<'_>| aligner.plan(&views, member, lock);
         let mut stands = Stands::planned(&views, (path, entry), dir, plan)?;
         one.lacks = lacked(&stands.plan.pin);
