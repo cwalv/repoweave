@@ -701,7 +701,7 @@ mod tests {
 
     #[test]
     fn git_runs_in_a_repositorys_own_folder_whatever_safe_bare_repository_says() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         for of_it in [&["--bare", "bare"][..], &["files"]] {
             let made = under_explicit(tmp.path(), &[&["init", "-q"], of_it].concat());
             assert!(made.status.success(), "{made:?}");
@@ -719,7 +719,7 @@ mod tests {
 
     #[test]
     fn a_checkout_with_files_named_as_a_repository_has_them_is_one_still() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         let made = under_explicit(tmp.path(), &["init", "-q"]);
         assert!(made.status.success(), "{made:?}");
         std::fs::write(tmp.path().join("HEAD"), "ref: refs/heads/main\n").unwrap();
