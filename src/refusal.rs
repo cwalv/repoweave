@@ -710,7 +710,9 @@ pub fn report(
             }
         }
     }
-    eprint!("{}", render_for(err, verb, project));
+    let said = render_for(err, verb, project);
+    let helps = crate::open_files::what_helps(&said).unwrap_or_default();
+    eprint!("{said}{helps}");
 }
 
 #[cfg(test)]

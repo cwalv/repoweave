@@ -109,8 +109,9 @@ ctrlc = { version = "3.5", features = ["termination"] }
 # rwv-each hands the terminal to a `-j 1` child's process group and takes it
 # back, as a job-control shell does, so interactive commands are not stopped
 # by SIGTTIN/SIGTTOU. Removing a workweave asks which of its directories this
-# user owns or may write, before anything is removed.
-nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "process", "signal", "term", "user"] }
+# user owns or may write, before anything is removed. Resource raises how many files
+# rwv may have open.
+nix = { version = "0.31", default-features = false, features = ["fs", "hostname", "process", "resource", "signal", "term", "user"] }
 
 [target.'cfg(windows)'.dependencies]
 # rwv-each joins a kill-on-close job object so its children die with it if it
@@ -127,10 +128,6 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", 
 rwv-model = { path = "model" }
 assert_cmd = "2"
 predicates = "3"
-
-[target.'cfg(unix)'.dev-dependencies]
-# The kill tests raise their own limit of open files.
-nix = { version = "0.31", default-features = false, features = ["resource"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 # Tests raise Ctrl-C in a console of their own to interrupt a foreground job.

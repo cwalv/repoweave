@@ -965,6 +965,7 @@ fn destroys_workweave(command: Option<&Commands>) -> bool {
 /// through `std::process::exit` bypass it deliberately and own their own
 /// stdout; nothing else may print an error and return one.
 pub fn run_and_report() -> std::process::ExitCode {
+    crate::open_files::allow_many();
     match run() {
         Ok(()) => std::process::ExitCode::from(crate::exit_status::of_success()),
         Err(err) if crate::exit_status::is_remainder(&err) => {

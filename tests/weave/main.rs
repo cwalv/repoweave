@@ -51,6 +51,8 @@ mod nested_clone_remote_test;
 mod nested_clone_removal_test;
 mod nested_clone_source_test;
 mod nested_project_land_test;
+#[cfg(unix)]
+mod open_files_test;
 mod partial_clone_texts_test;
 mod parts_in_a_commit_test;
 mod placement_json_test;
