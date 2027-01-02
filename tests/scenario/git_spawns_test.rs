@@ -314,7 +314,8 @@ fn a_commit_made_as_a_delete_looks_is_judged_with_the_rest_and_stays() {
     std::fs::create_dir_all(&own).unwrap();
     let text = format!(
         "#!/bin/sh\nfor last; do :; done\ncase \"$PWD $last\" in\n'{}'*' refs/')\n\
-         mkdir '{}' 2>/dev/null && '{git}' -C '{}' commit -q --allow-empty -m theirs;;\n\
+         mkdir '{}' 2>/dev/null && (unset GIT_DIR GIT_IMPLICIT_WORK_TREE; \
+         '{git}' -C '{}' commit -q --allow-empty -m theirs);;\n\
          esac\nexec '{git}' \"$@\"\n",
         clone.display(),
         made.display(),
