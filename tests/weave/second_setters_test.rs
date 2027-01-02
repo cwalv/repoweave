@@ -411,5 +411,5 @@ fn a_setter_changes_the_project_of_the_weave_it_runs_in_and_no_other_weave() {
     assert_eq!(root_of(&w.workspace), primary_root);
     let mine = std::fs::read_to_string(seat_project.join("rwv.toml")).unwrap();
     assert!(mine.contains("copy = [\".cache\"]"), "{mine}");
-    assert!(!manifest(&w).contains(".cache"), "{}", manifest(&w));
+    assert!(!manifest(&w).contains("copy = "), "{}", manifest(&w));
 }
