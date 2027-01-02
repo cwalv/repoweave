@@ -1179,6 +1179,13 @@ Where `diff.<driver>.textconv` (or `diff.external`) shows two different binary f
 `rwv cherry-pick` compared the shown text, took the commit for one already held and copied
 nothing. It compares what the commits hold now.
 
+### Fixed: `safe.bareRepository=explicit` with an older git no longer stops `rwv workweave delete`
+
+With that setting and git 2.43, for one, `rwv workweave delete` and `rwv land --retire` failed
+with `cannot use bare repository`, for git took the `.git` they ran it in for a repository it had
+come upon. They name it now, as the setting asks. The setting itself stays as you have it, for
+your hooks too.
+
 ### Fixed: `core.safecrlf=true` with `core.autocrlf=true` no longer keeps rwv from committing `rwv.lock`
 
 `rwv lock --commit`, `rwv sync` and `rwv member add` stopped at git's "LF would be replaced

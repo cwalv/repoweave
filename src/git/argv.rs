@@ -22,6 +22,7 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 const GIT_ENV_VARS: &[&str] = &[
     "GIT_DIR",
     "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
     "GIT_INDEX_FILE",
     "GIT_PREFIX",
     "GIT_OBJECT_DIRECTORY",
@@ -306,6 +307,15 @@ fn names_a_gone_work_tree(dir: &Path) -> bool {
     })
 }
 
+/// Whether `dir` is what git keeps of a repository or of a linked checkout. Under
+/// `safe.bareRepository = explicit` git that runs in one goes by it only where it is named:
+/// a bare one in every release, a `.git` in older ones.
+fn is_a_repositorys_own(dir: &Path) -> bool {
+    dir.join("HEAD").is_file()
+        && (dir.join("objects").is_dir() || dir.join("commondir").is_file())
+        && dir.join(".git").symlink_metadata().is_err()
+}
+
 pub(super) struct GitCommand {
     on_start: fn(&Command),
     set_aside: Vec<(String, &'static str)>,
@@ -379,8 +389,16 @@ impl GitCommand {
 
     pub(super) fn current_dir(&mut self, dir: impl AsRef<Path>) -> &mut GitCommand {
         let dir = dir.as_ref();
+        let mut envs = self.command.get_envs();
+        let is_named = envs.any(|(key, value)| key == "GIT_DIR" && value.is_some());
         if names_a_gone_work_tree(dir) {
             self.command.env("GIT_DIR", dir).env("GIT_WORK_TREE", dir);
+        } else if !is_named && is_a_repositorys_own(dir) {
+            // As git itself has it for what it starts from there: else the folder is its
+            // work tree, in which a file `HEAD` stands.
+            self.command
+                .env("GIT_DIR", ".")
+                .env("GIT_IMPLICIT_WORK_TREE", "0");
         }
         self.command.current_dir(dir);
         self
@@ -668,6 +686,48 @@ mod tests {
             given.as_deref(),
             Some("'branch.a=b'\\''c.mergeOptions'='' 'submodule.recurse'='false'")
         );
+    }
+
+    fn under_explicit(dir: &Path, args: &[&str]) -> Output {
+        GitCommand::new(|_| {})
+            .args(args.to_vec())
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "safe.bareRepository")
+            .env("GIT_CONFIG_VALUE_0", "explicit")
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn git_runs_in_a_repositorys_own_folder_whatever_safe_bare_repository_says() {
+        let tmp = tempfile::tempdir().unwrap();
+        for of_it in [&["--bare", "bare"][..], &["files"]] {
+            let made = under_explicit(tmp.path(), &[&["init", "-q"], of_it].concat());
+            assert!(made.status.success(), "{made:?}");
+        }
+        let (bare, store) = (tmp.path().join("bare"), tmp.path().join("files/.git"));
+
+        for dir in [&bare, &store] {
+            let asked = under_explicit(dir, &["rev-parse", "--is-inside-work-tree"]);
+            assert_eq!(asked.stdout, b"false\n", "{asked:?}");
+        }
+
+        let below = under_explicit(&bare.join("refs"), &["for-each-ref"]);
+        assert!(!below.status.success(), "the setting stands: {below:?}");
+    }
+
+    #[test]
+    fn a_checkout_with_files_named_as_a_repository_has_them_is_one_still() {
+        let tmp = tempfile::tempdir().unwrap();
+        let made = under_explicit(tmp.path(), &["init", "-q"]);
+        assert!(made.status.success(), "{made:?}");
+        std::fs::write(tmp.path().join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::create_dir(tmp.path().join("objects")).unwrap();
+
+        let asked = under_explicit(tmp.path(), &["status", "--porcelain"]);
+
+        assert_eq!(asked.stdout, b"?? HEAD\n", "{asked:?}");
     }
 
     #[test]
