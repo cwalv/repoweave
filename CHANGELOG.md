@@ -257,6 +257,15 @@ workweave set-link`, `set-copy` and `set-disposable`) this holds as well:
   But where git would write other ones and a hook of yours changes the same file as the
   commit is made, the command now refuses and writes nothing; it went through before.
 
+### Changed: `rwv` raises how many files it may have open
+
+A command that writes keeps the git of each repo at work until all of the change can be made,
+so it has more files open at once than before. Where the shell sets a low limit, 256 on macOS
+and 1,024 on most Linux systems, `rwv` raises its own as it starts, to at most 10,240; it never
+lowers one. The hooks and tools it starts run with that limit. Where the system allows no more,
+a command over very many repos ends with "Too many open files" and nothing written, and says
+what helps.
+
 ### Changed: what `rwv activate` and `rwv materialize` leave to you
 
 `rwv activate` exits 3 where the project is active and something is left for you to settle,
